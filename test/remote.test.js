@@ -47,7 +47,7 @@ test("the mode is read from the environment and unknown values fall back to auto
 });
 
 test("an explicit origin is used as-is and needs no key", async () => {
-  const decided = await resolveRemote({ env: { AGENTBRIDGE_PUBLIC_ORIGIN: "https://bridge.example.com/" }, dataDir: "unused" });
+  const decided = await resolveRemote({ verifyOrigin: false, env: { AGENTBRIDGE_PUBLIC_ORIGIN: "https://bridge.example.com/" }, dataDir: "unused" });
   assert.equal(decided.provider, "explicit");
   assert.equal(decided.origin, "https://bridge.example.com");
   assert.equal(decided.accessKey, null);
@@ -55,7 +55,7 @@ test("an explicit origin is used as-is and needs no key", async () => {
 
 test("LAN-only mode returns nothing without probing a single provider", async () => {
   const run = fakeRun([]);
-  const decided = await resolveRemote({ env: { AGENTBRIDGE_REMOTE: "lan" }, dataDir: "unused", run, log: () => {} });
+  const decided = await resolveRemote({ verifyOrigin: false, env: { AGENTBRIDGE_REMOTE: "lan" }, dataDir: "unused", run, log: () => {} });
   assert.equal(decided, null);
   assert.deepEqual(run.calls, []);
 });
@@ -74,7 +74,7 @@ test("providers are tried in order and a failure falls through to the next", asy
       return { origin: `http://${id}.test:8787`, detail: id };
     },
   }]));
-  const decided = await resolveRemote({ env: {}, dataDir: "unused", providers, log: () => {} });
+  const decided = await resolveRemote({ verifyOrigin: false, env: {}, dataDir: "unused", providers, log: () => {} });
   assert.deepEqual(tried, ["named", "funnel", "cloudflare"]);
   assert.equal(decided.provider, "cloudflare");
   assert.equal(decided.origin, "http://cloudflare.test:8787");
@@ -93,7 +93,7 @@ test("anything reachable from the internet is given an access key", async () => 
         async ensure() { return { origin: "https://x.trycloudflare.com", detail: "cf" }; },
       },
     };
-    const decided = await resolveRemote({ env: {}, dataDir: dir, providers, log: () => {} });
+    const decided = await resolveRemote({ verifyOrigin: false, env: {}, dataDir: dir, providers, log: () => {} });
     assert.equal(decided.provider, "cloudflare");
     assert.ok(decided.accessKey && decided.accessKey.length >= 16);
   } finally {
@@ -107,6 +107,7 @@ test("Tailscale reports the tailnet address, and explains the two states users h
 
   const online = fakeRun([["status --json", TAILSCALE_ONLINE]]);
   const decided = await resolveRemote({
+      verifyOrigin: false,
     env: { AGENTBRIDGE_REMOTE: "tailscale", AGENTBRIDGE_TAILSCALE: "C:\\Tailscale\\tailscale.exe" },
     dataDir: "unused",
     port: "8787",
@@ -120,6 +121,7 @@ test("Tailscale reports the tailnet address, and explains the two states users h
   const signedOut = fakeRun([["status --json", { code: 0, stdout: JSON.stringify({ BackendState: "NeedsLogin", Self: {} }), stderr: "" }]]);
   const reasons = [];
   const refused = await resolveRemote({
+      verifyOrigin: false,
     env: { AGENTBRIDGE_REMOTE: "tailscale", AGENTBRIDGE_TAILSCALE: "C:\\Tailscale\\tailscale.exe" },
     dataDir: "unused",
     run: signedOut,
@@ -138,6 +140,7 @@ test("Funnel is reused when it is already on, and only switched on when asked", 
       ["funnel status", { code: 0, stdout: "https://desktop-mq3a4tb.tailnet-abc.ts.net\n|-- / proxy http://127.0.0.1:8787", stderr: "" }],
     ]);
     const reused = await resolveRemote({
+      verifyOrigin: false,
       env: { AGENTBRIDGE_REMOTE: "funnel", AGENTBRIDGE_TAILSCALE: "tailscale" },
       dataDir: dir,
       port: "8787",
@@ -156,6 +159,7 @@ test("Funnel is reused when it is already on, and only switched on when asked", 
       ["funnel --bg", { code: 0, stdout: "", stderr: "" }],
     ]);
     const enabled = await resolveRemote({
+      verifyOrigin: false,
       env: { AGENTBRIDGE_REMOTE: "funnel", AGENTBRIDGE_TAILSCALE: "tailscale" },
       dataDir: dir,
       port: "8787",
@@ -180,6 +184,7 @@ test("auto mode does not switch Funnel on behind the user's back", async () => {
   };
   const decisions = [];
   const decided = await resolveRemote({
+      verifyOrigin: false,
     env: { AGENTBRIDGE_REMOTE: "auto", AGENTBRIDGE_TAILSCALE: "tailscale" },
     dataDir: "unused",
     mode: "auto",

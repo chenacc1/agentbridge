@@ -60,6 +60,7 @@ test("the saved choice beats auto order", async () => {
       env: {},                 // no AGENTBRIDGE_REMOTE: this is the auto case
       dataDir: dir,
       providers,
+      verifyOrigin: false,
       log: () => {},
     });
     assert.equal(decided?.provider, "cloudflare");
@@ -76,6 +77,7 @@ test("an explicit AGENTBRIDGE_REMOTE still wins for one run", async () => {
       env: { AGENTBRIDGE_REMOTE: "funnel" },
       dataDir: dir,
       providers,
+      verifyOrigin: false,
       log: () => {},
     });
     assert.equal(decided?.provider, "funnel", "a one-run override must not be blocked by the file");

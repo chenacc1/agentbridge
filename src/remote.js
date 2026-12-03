@@ -172,9 +172,9 @@ export const funnelProvider = {
     if (!found.dnsName) return { ready: false, reason: "Tailscale has not assigned this node a DNS name yet" };
     const status = await ctx.run(found.bin, ["funnel", "status"]);
     const text = `${status.stdout}${status.stderr}`;
-    // `funnel status` prints "No funnel configuration" when nothing is exposed.
-    const enabled = status.code === 0 && !/no funnel|not enabled|no configuration/i.test(text);
-    if (enabled) return { ready: true, detail: found };
+    const parsed = parseFunnelStatus(text);
+    const enabled = status.code === 0 && parsed.enabled;
+    if (enabled) return { ready: true, detail: { ...found, funnelUrl: parsed.url } };
     if (!ctx.allowEnable) {
       return { ready: false, reason: "Funnel is not enabled for this node (set AGENTBRIDGE_REMOTE=funnel to turn it on)" };
     }
@@ -391,6 +391,39 @@ export function writeRemoteChoice(dataDir, provider) {
   return file;
 }
 
+/**
+ * Does this address actually answer?
+ *
+ * Asked from the machine that will encode it in a QR code, with a short timeout: a
+ * public tunnel the host cannot reach through is one the phone will not reach either,
+ * and falling back to the next path beats handing out a dead link.
+ */
+export async function verifyOriginReachable(origin, { fetch: doFetch = globalThis.fetch, timeoutMs = 8_000 } = {}) {
+  if (!origin || typeof doFetch !== "function") return { ok: true };
+  const url = `${String(origin).trim().replace(/\/$/, "")}/api/health`;
+  try {
+    const response = await doFetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (response?.ok) return { ok: true, status: response.status };
+    return { ok: false, reason: `HTTP ${response?.status ?? "no response"}` };
+  } catch (error) {
+    return { ok: false, reason: error?.message ?? String(error) };
+  }
+}
+
+/**
+ * What `tailscale funnel status` says, read for a published URL.
+ *
+ * "No serve config" is what a torn-down funnel prints, and the old check only looked
+ * for "funnel"/"not enabled" wording — so a node with Funnel switched off was treated
+ * as ready, and the QR code carried a ts.net name that resolves to nothing.
+ */
+export function parseFunnelStatus(text) {
+  const output = String(text ?? "");
+  if (/no serve config|no funnel|not enabled|no configuration/i.test(output)) return { enabled: false };
+  const match = /https:\/\/[^\s/")]+\.ts\.net\/?/i.exec(output);
+  return match ? { enabled: true, url: match[0].replace(/\/$/, "") } : { enabled: false };
+}
+
 export function parseMode(env = process.env) {
   const raw = String(env.AGENTBRIDGE_REMOTE ?? "").trim().toLowerCase();
   if (!raw || raw === "auto") return "auto";
@@ -416,6 +449,8 @@ export async function resolveRemote({
   exists = existsSync,
   home = os.homedir(),
   interfaces,
+  verifyOrigin = verifyOriginReachable,
+  verifyTimeoutMs = 8_000,
 } = {}) {
   // A saved choice outranks auto-detection, so the launcher and the plugin agree even
   // when this machine happens to have another path ready. An explicit
@@ -460,6 +495,17 @@ export async function resolveRemote({
     }
     try {
       const result = await provider.ensure(ctx, probed);
+      // An address is only worth encoding in a QR code if it answers. A funnel whose
+      // serve config was removed, or a quick tunnel whose process died, still leaves a
+      // hostname behind, and the phone then scans a name that resolves to nothing.
+      if (verifyOrigin) {
+        const reachable = await verifyOrigin(result.origin, { timeoutMs: verifyTimeoutMs });
+        if (!reachable?.ok) {
+          reasons.push(`${id}: ${result.origin} did not answer (${reachable?.reason ?? "unreachable"})`);
+          log(`${provider.label} → ${result.origin} but it does not answer: ${reachable?.reason ?? "unreachable"}`);
+          continue;
+        }
+      }
       log(`${provider.label} → ${result.origin}`);
       return {
         provider: id,
