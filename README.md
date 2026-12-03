@@ -392,6 +392,22 @@ agentbridge phone --agent deepseek-harness
 >
 > `notify.json` 里的 `channel` 是**可选**的，填了就必须和 PushPlus 账号里已经绑定的渠道一致。PushPlus 对没绑定的渠道照样返回 `{"code":200,"msg":"Success"}`，但消息不会送到任何地方——所以「接口说成功、微信没收到」基本都是这一项写错了。实测：不填 `channel`（账号默认渠道）和 `channel: "wechat"` 能到，`channel: "clawbot"` 在未绑定 ClawBot 的账号上收不到。拿不准就删掉这一项。
 
+**谁启动桥、远程模式谁说了算（CLI 与 DSH 插件并存时必读）：**
+
+桥（8787 上那个程序）有两个启动方：仓库里的 `scripts/start-agentbridge.ps1`（快捷方式/.cmd 调它），和 DSH 插件的自动启动。两边都能起，同一时间只该有一个在跑：
+
+- 插件已经起了桥，再双击 .cmd → 脚本不再报“无法确认身份”，而是把你要的模式**记下来**，并告诉你在桌面端重跑 `/phone` 让插件按它重启；
+- 已经有脚本起的桥，DSH 插件启动时 → 插件看到 `health.autostart !== true`，只提示、不抢占；
+- 想把顺序对调 → `start-agentbridge.ps1 -ForceRestart`（会停掉插件的那个桥，之后 DSH 重开时可能再接管）。
+
+远程模式（二维码地址走 Tailscale / Cloudflare / ZeroTier / 局域网）不再靠“谁先判断谁赢”，而是记在桥的数据目录下的 `remote.json`：
+
+```json
+{ "provider": "cloudflare" }
+```
+
+启动脚本、DSH 插件、桥三方都读这一份；`AGENTBRIDGE_REMOTE=...` 仍可只对本次运行覆盖它（调试用）。所以切换模式只需要写这个文件，再让桥重启一次（桌面端 `/phone`、重启 DSH，或跑一次启动脚本让它记下来）。
+
 **跨网络（CLI 与插件都认）：**
 
 | 变量 | 默认值 | 含义 |

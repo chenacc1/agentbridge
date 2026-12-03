@@ -313,6 +313,22 @@ function Open-AgentBridgeDashboard {
   }
 }
 
+# Record which remote path the person asked for, in the file both this launcher and the
+# DSH plugin read (<dataDir>\remote.json). Without it the plugin walks its own order and
+# can pick a different path than the one this script was told to use.
+function Set-AgentBridgeRemoteChoice {
+  param([string]$Provider)
+  $dataDir = Join-Path $env:USERPROFILE ".agentbridge"
+  New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+  $file = Join-Path $dataDir "remote.json"
+  $payload = [ordered]@{
+    provider = $Provider
+    savedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+  }
+  $payload | ConvertTo-Json | Set-Content -LiteralPath $file -Encoding ascii
+  return $file
+}
+
 $selectedModeCount = [int]$Tailscale.IsPresent + [int]$ZeroTier.IsPresent + [int]$CloudflareTunnel.IsPresent
 if ($selectedModeCount -gt 1) {
   Write-Error "Choose only one remote mode: -Tailscale, -ZeroTier, or -CloudflareTunnel."
@@ -351,18 +367,26 @@ if (Test-AgentBridgeHealth) {
   # zerotier). A script cannot talk it into another one, so say which knob does.
   $hosting = Get-AgentBridgeListener
   if ($hosting -and $hosting.HostedByPlugin -and -not $ForceRestart) {
-    $hostedOrigin = $currentOrigin
-    Write-Host ""
-    Write-Host "AgentBridge is already running, but DSH Desktop started it - not this script." -ForegroundColor Yellow
-    Write-Host "  PID $($hosting.Pid) ($($hosting.ProcessName))   origin: $hostedOrigin"
-    Write-Host ""
-    Write-Host "The DSH plugin owns this bridge and chooses its remote mode, so this script cannot" -ForegroundColor Yellow
-    Write-Host "change the QR address of the running one. Two ways to get $remoteModeLabel mode:" -ForegroundColor Yellow
-    Write-Host "  1) Quit DSH Desktop, then double-click this script (it starts its own bridge)."
-    Write-Host "  2) Set AGENTBRIDGE_REMOTE=cloudflare and restart DSH Desktop (the plugin then picks it)."
-    Write-Host ""
-    Write-Host "  To take over anyway: run this script with -ForceRestart (DSH may reclaim it later)."
-    exit 2
+    $requestedProvider = if ($CloudflareNamedTunnel) { "named" } elseif ($CloudflareTunnel) { "cloudflare" } elseif ($Tailscale) { "tailscale" } elseif ($ZeroTier) { "zerotier" } else { $null }
+    if ($requestedProvider) {
+      $choiceFile = Set-AgentBridgeRemoteChoice -Provider $requestedProvider
+      Write-Host ""
+      Write-Host "AgentBridge is running, started by DSH Desktop (PID $($hosting.Pid))." -ForegroundColor Yellow
+      Write-Host "  current address: $currentOrigin"
+      Write-Host "  saved choice   : $requestedProvider  -> $choiceFile"
+      Write-Host ""
+      Write-Host "The DSH plugin owns this bridge and decides its address, so nothing was killed."
+      Write-Host "The choice above is now recorded, and both this script and the plugin read it."
+      Write-Host "To apply it now, do one of these:"
+      Write-Host "  - in DSH Desktop, run /phone again (the plugin restarts the bridge and reads the choice)"
+      Write-Host "  - or restart DSH Desktop"
+      Write-Host ""
+      Write-Host "  To let this script own the bridge instead: quit DSH Desktop, or run with -ForceRestart."
+      exit 3
+    }
+    Write-Host "AgentBridge is already running (started by DSH Desktop): $dashboardUrl" -ForegroundColor Green
+    Open-AgentBridgeDashboard
+    exit 0
   }
 
   Write-Host "Restarting AgentBridge to change its QR origin from $currentOrigin to $desiredOrigin ..."

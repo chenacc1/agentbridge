@@ -354,6 +354,43 @@ const PROVIDERS = {
  */
 export const AUTO_ORDER = ["named", "funnel", "cloudflare", "tailscale", "zerotier"];
 
+/**
+ * A remembered choice of remote path, kept next to the bridge's other settings.
+ *
+ * Two programs decide this address: the CLI launcher and the DSH plugin. Without a
+ * file they only agree by luck — the plugin walks AUTO_ORDER, so on a machine with
+ * Tailscale Funnel enabled the plugin picks Funnel while the user is asking the
+ * launcher for a Cloudflare tunnel, and the launcher cannot do anything about it.
+ * The file is that agreement.
+ *
+ * `AGENTBRIDGE_REMOTE` still wins over it: an environment variable is a decision made
+ * for one run, and someone testing a path should not have to edit a file.
+ */
+export function remoteChoicePath(dataDir) {
+  return path.join(dataDir, "remote.json");
+}
+
+export function readRemoteChoice(dataDir, { readFile = readFileSync, exists = existsSync } = {}) {
+  if (!dataDir) return null;
+  const file = remoteChoicePath(dataDir);
+  try {
+    if (!exists(file)) return null;
+    const parsed = JSON.parse(readFile(file, "utf8"));
+    const provider = String(parsed?.provider ?? "").trim().toLowerCase();
+    return provider && provider !== "auto" ? provider : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeRemoteChoice(dataDir, provider) {
+  const value = String(provider ?? "").trim().toLowerCase();
+  if (!dataDir || !value) return null;
+  const file = remoteChoicePath(dataDir);
+  writeFileSync(file, `${JSON.stringify({ provider: value, savedAt: new Date().toISOString() }, null, 2)}\n`, "utf8");
+  return file;
+}
+
 export function parseMode(env = process.env) {
   const raw = String(env.AGENTBRIDGE_REMOTE ?? "").trim().toLowerCase();
   if (!raw || raw === "auto") return "auto";
@@ -380,6 +417,16 @@ export async function resolveRemote({
   home = os.homedir(),
   interfaces,
 } = {}) {
+  // A saved choice outranks auto-detection, so the launcher and the plugin agree even
+  // when this machine happens to have another path ready. An explicit
+  // AGENTBRIDGE_REMOTE (already folded into `mode`) still wins.
+  if (mode === "auto") {
+    const saved = readRemoteChoice(dataDir);
+    if (saved && providers[saved]) {
+      mode = saved;
+      log(`Using the saved remote choice: ${saved} (${remoteChoicePath(dataDir)})`);
+    }
+  }
   const explicit = String(env.AGENTBRIDGE_PUBLIC_ORIGIN ?? "").trim().replace(/\/$/, "");
   if (explicit) {
     return { provider: "explicit", label: "AGENTBRIDGE_PUBLIC_ORIGIN", origin: explicit, accessKey: null, isPublic: !/^http:\/\/(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(explicit) };
