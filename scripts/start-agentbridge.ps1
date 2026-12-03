@@ -4,7 +4,10 @@ param(
   [switch]$ZeroTier,
   [switch]$CloudflareTunnel,
   [string]$CloudflareNamedTunnel,
-  [string]$CloudflareOrigin
+  [string]$CloudflareOrigin,
+  # Stop a bridge that DSH Desktop is hosting and start this copy instead. Without it
+  # the script explains the situation and leaves the plugin's bridge alone.
+  [switch]$ForceRestart
 )
 
 $ErrorActionPreference = "Stop"
@@ -255,17 +258,26 @@ function Get-OrCreateAccessKey {
 }
 
 function Stop-VerifiedAgentBridge {
-  $listener = Get-NetTCPConnection -LocalPort 8787 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+  param([switch]$AllowPluginHosted)
+
+  $listener = Get-AgentBridgeListener
   if (-not $listener) {
     throw "AgentBridge reports healthy, but its port owner could not be resolved."
   }
-  $owner = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
-  $commandLine = (Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)" -ErrorAction SilentlyContinue).CommandLine
-  if (-not $owner -or $owner.ProcessName -ne "node" -or -not $commandLine -or $commandLine -notmatch [regex]::Escape($serverPath)) {
-    throw "Refusing to stop PID $($listener.OwningProcess): it could not be verified as this AgentBridge server."
+  # Identity is decided by what the port answers, not by which executable owns it:
+  # once the DSH plugin hosts the bridge, the process is `DSH Desktop` running
+  # Electron as node, and a check for "node" + this repo's path refuses every time.
+  if (-not $listener.LooksLikeAgentBridge) {
+    throw "Refusing to stop PID $($listener.Pid): the process on port 8787 does not look like AgentBridge ($($listener.ProcessName))."
+  }
+  if (-not (Test-AgentBridgeHealth)) {
+    throw "Refusing to stop PID $($listener.Pid): it owns port 8787 but answers no AgentBridge health check."
+  }
+  if ($listener.HostedByPlugin -and -not $AllowPluginHosted) {
+    throw "Refusing to stop PID $($listener.Pid): DSH Desktop hosts this bridge (auto-start), so killing it only makes the plugin start another one. Close DSH Desktop first, or run this script with -ForceRestart."
   }
 
-  Stop-Process -Id $listener.OwningProcess -ErrorAction Stop
+  Stop-Process -Id $listener.Pid -ErrorAction Stop
   for ($attempt = 0; $attempt -lt 20; $attempt += 1) {
     Start-Sleep -Milliseconds 100
     if (-not (Get-NetTCPConnection -LocalPort 8787 -State Listen -ErrorAction SilentlyContinue)) {
@@ -273,6 +285,26 @@ function Stop-VerifiedAgentBridge {
     }
   }
   throw "The previous AgentBridge process did not release port 8787."
+}
+
+# Who is serving port 8787, and is it really AgentBridge?
+#
+# Two hosts show up in practice: this script's own `node src/server.js`, and the copy
+# the DSH plugin starts (Electron running as node). Both are AgentBridge; only the
+# second one is not ours to kill at will.
+function Get-AgentBridgeListener {
+  $listener = Get-NetTCPConnection -LocalPort 8787 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $listener) { return $null }
+  $process = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
+  $commandLine = (Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)" -ErrorAction SilentlyContinue).CommandLine
+  return [pscustomobject]@{
+    Pid = $listener.OwningProcess
+    ProcessName = if ($process) { $process.ProcessName } else { "unknown" }
+    CommandLine = $commandLine
+    LooksLikeAgentBridge = [bool]($commandLine -and $commandLine -match "(?i)agentbridge" -and $commandLine -match "(?i)server\.js")
+    RunsThisCopy = [bool]($commandLine -and $commandLine -match [regex]::Escape($serverPath))
+    HostedByPlugin = [bool]($commandLine -and $commandLine -match "(?i)\.dsh[\\/]profiles[\\/]" -and $commandLine -match "(?i)agentbridge")
+  }
 }
 
 function Open-AgentBridgeDashboard {
@@ -315,9 +347,27 @@ if (Test-AgentBridgeHealth) {
     exit 0
   }
 
+  # The plugin picks the remote path itself (named, funnel, cloudflare, tailscale,
+  # zerotier). A script cannot talk it into another one, so say which knob does.
+  $hosting = Get-AgentBridgeListener
+  if ($hosting -and $hosting.HostedByPlugin -and -not $ForceRestart) {
+    $hostedOrigin = $currentOrigin
+    Write-Host ""
+    Write-Host "AgentBridge is already running, but DSH Desktop started it - not this script." -ForegroundColor Yellow
+    Write-Host "  PID $($hosting.Pid) ($($hosting.ProcessName))   origin: $hostedOrigin"
+    Write-Host ""
+    Write-Host "The DSH plugin owns this bridge and chooses its remote mode, so this script cannot" -ForegroundColor Yellow
+    Write-Host "change the QR address of the running one. Two ways to get $remoteModeLabel mode:" -ForegroundColor Yellow
+    Write-Host "  1) Quit DSH Desktop, then double-click this script (it starts its own bridge)."
+    Write-Host "  2) Set AGENTBRIDGE_REMOTE=cloudflare and restart DSH Desktop (the plugin then picks it)."
+    Write-Host ""
+    Write-Host "  To take over anyway: run this script with -ForceRestart (DSH may reclaim it later)."
+    exit 2
+  }
+
   Write-Host "Restarting AgentBridge to change its QR origin from $currentOrigin to $desiredOrigin ..."
   try {
-    Stop-VerifiedAgentBridge
+    Stop-VerifiedAgentBridge -AllowPluginHosted:$ForceRestart
   } catch {
     Write-Error $_.Exception.Message
     exit 1
