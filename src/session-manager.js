@@ -20,6 +20,7 @@ function publicSession(session) {
       expiresAt: session.controller.expiresAt,
     } : null,
     modelDirectory: session.modelDirectory ?? null,
+    permissionDirectory: session.permissionDirectory ?? null,
     desktopConnected: desktopConnectedView(session),
     autoApprove: autoApproveView(session),
     usage: session.usage ?? { turns: 0, toolCalls: 0 },
@@ -473,6 +474,7 @@ export class SessionManager {
         });
         session.providerSessionId = session.handle?.providerSessionId ?? null;
         session.modelDirectory = typeof adapter.modelDirectory === "function" ? adapter.modelDirectory(session.handle) : null;
+        session.permissionDirectory = typeof adapter.permissionDirectory === "function" ? adapter.permissionDirectory(session.handle) : null;
         session.status = "ready";
         session.updatedAt = new Date().toISOString();
         await this.#emit(session, "session.ready", { session: publicSession(session) });
@@ -709,10 +711,36 @@ export class SessionManager {
       if (!selection.provider || !selection.model) throw Object.assign(new Error("A provider and model are required"), { statusCode: 400 });
       const result = await session.adapter.selectModel(session.handle, selection);
       session.modelDirectory = typeof session.adapter.modelDirectory === "function" ? session.adapter.modelDirectory(session.handle) : session.modelDirectory;
+      session.permissionDirectory = typeof session.adapter.permissionDirectory === "function" ? session.adapter.permissionDirectory(session.handle) : session.permissionDirectory;
       await this.#emit(session, "model.changed", { selected: result.selected }, {
         actor: { type: "user", deviceId: device.id, deviceName: device.deviceName },
       });
       return { selected: result.selected };
+    });
+  }
+
+  async selectPermission({ sessionId, name, commandId, device }) {
+    return this.#idempotent(commandId, async () => {
+      const session = this.#requireSession(sessionId);
+      this.#requireControl(session, device);
+      // A preset change mid-turn would land on tools that already resolved their
+      // sandbox, so it waits for the turn the way a model change does.
+      if (session.status === "running" || session.status === "stopping") {
+        throw Object.assign(new Error("等这一轮执行完再改权限"), { statusCode: 409 });
+      }
+      if (!session.handle || typeof session.adapter.selectPermission !== "function") {
+        throw Object.assign(new Error("这个会话不支持从手机修改权限"), { statusCode: 501 });
+      }
+      const wanted = String(name ?? "").trim().slice(0, 60);
+      if (!wanted) throw Object.assign(new Error("需要指定一个权限预设"), { statusCode: 400 });
+      const result = await session.adapter.selectPermission(session.handle, wanted);
+      session.permissionDirectory = typeof session.adapter.permissionDirectory === "function"
+        ? session.adapter.permissionDirectory(session.handle)
+        : session.permissionDirectory;
+      await this.#emit(session, "permission.changed", { selected: result.selected ?? wanted }, {
+        actor: { type: "user", deviceId: device.id, deviceName: device.deviceName },
+      });
+      return { selected: result.selected ?? wanted, permissionDirectory: session.permissionDirectory };
     });
   }
 

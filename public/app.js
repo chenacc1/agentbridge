@@ -726,6 +726,39 @@ function adapterEntry(adapterId) {
   return (model.state?.adapters ?? []).find((entry) => entry.id === adapterId) ?? null;
 }
 
+/**
+ * The permission preset in force for this conversation, written by DSH.
+ *
+ * A preset bundles two knobs — how much of the filesystem the Agent may touch, and
+ * whether it must ask first. The phone shows the label and the sandbox in plain words,
+ * and a change is a single request; an unlocked control without options is hidden
+ * rather than offered empty.
+ */
+function renderPermissionControl(session, ownsControl) {
+  const control = $("#permission-control");
+  const directory = session?.permissionDirectory;
+  const options = Array.isArray(directory?.options) ? directory.options : [];
+  control.hidden = options.length === 0;
+  if (!options.length) return;
+  const select = $("#permission-select");
+  const current = directory.current ?? options[0].name;
+  select.innerHTML = options.map((option) => {
+    const sandbox = option.sandbox ? `（${sandboxLabel(option.sandbox)}）` : "";
+    return `<option value="${escapeHtml(option.name)}" ${option.name === current ? "selected" : ""}>${escapeHtml(`${option.label}${sandbox}`)}</option>`;
+  }).join("");
+  select.disabled = !ownsControl;
+  const active = options.find((option) => option.name === current);
+  $("#permission-note").textContent = active?.description
+    ?? (ownsControl ? "" : "切换到这台手机会话后可以修改");
+}
+
+function sandboxLabel(sandbox) {
+  if (sandbox === "read-only") return "只读";
+  if (sandbox === "workspace-write") return "工作区内可写";
+  if (sandbox === "danger-full-access") return "不限制文件访问";
+  return sandbox;
+}
+
 function renderModelControl(session, ownsControl) {
   const control = $("#model-control");
   const directory = session.modelDirectory;
@@ -932,10 +965,11 @@ function renderSession() {
     ? "只有当前控制设备可以停止执行"
     : session.status === "stopping" ? "停止请求已发出，等 Agent 结束本轮" : "停止当前执行";
   renderModelControl(session, ownsControl);
+  renderPermissionControl(session, ownsControl);
   renderAutoApprove(session);
   // 工具条只在真的有控件时占一行；否则 hero 和对话之间会留一条 44px 的空带。
   const tools = document.querySelector(".session-tools");
-  if (tools) tools.hidden = $("#model-control").hidden && $("#auto-approve-toggle").hidden;
+  if (tools) tools.hidden = $("#model-control").hidden && $("#auto-approve-toggle").hidden && $("#permission-control").hidden;
   renderQueuedMessages(session);
   renderUsage(session);
   applyConnection();
@@ -1247,6 +1281,30 @@ $("#apply-model").addEventListener("click", async () => {
     toast(`已切换到 ${result.selected.model}`);
   } catch (error) { toast(error.message); }
   finally { renderSession(); }
+});
+
+$("#permission-select").addEventListener("change", async (event) => {
+  const session = currentSession();
+  const name = event.target.value;
+  if (!session || !name) return;
+  const select = $("#permission-select");
+  const previous = session.permissionDirectory?.current;
+  select.disabled = true;
+  try {
+    const result = await api(`/api/sessions/${encodeURIComponent(session.id)}/permission`, {
+      method: "POST",
+      body: JSON.stringify({ name, commandId: commandId() }),
+    });
+    if (session.permissionDirectory) session.permissionDirectory.current = result.selected;
+    const label = session.permissionDirectory?.options?.find((option) => option.name === result.selected)?.label ?? result.selected;
+    toast(`权限已切换为 ${label}`);
+  } catch (error) {
+    toast(error.message);
+    if (previous) select.value = previous;
+  } finally {
+    select.disabled = false;
+    await refreshState().catch(() => undefined);
+  }
 });
 
 $("#stop-session").addEventListener("click", async () => {

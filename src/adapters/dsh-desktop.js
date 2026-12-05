@@ -176,6 +176,7 @@ export class DshDesktopAdapter {
       approve: true,
       answer: true,
       selectModel: true,
+      selectPermission: true,
       streaming: true,
       sameConversation: true,
     };
@@ -266,6 +267,15 @@ export class DshDesktopAdapter {
       outcome: decision === "approve" ? "allowed-once" : "rejected",
     });
     return true;
+  }
+
+  permissionDirectory(handle) {
+    return this.channels.metadata(handle.providerSessionId)?.permissionDirectory ?? null;
+  }
+
+  /** Switch this conversation's permission preset through the phone channel. */
+  async selectPermission(handle, name) {
+    return this.channels.request(handle.providerSessionId, { kind: "select-permission", name });
   }
 
   modelDirectory(handle) {

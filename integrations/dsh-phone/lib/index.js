@@ -54,6 +54,21 @@ const name = "agentbridge-dsh-phone";
 // message rather than blocking the entire plugin.
 const inject = ["commands", "llm", "agents"];
 
+/** DSH's permission presets, read the same defensive way as `apiProxy`. */
+function permissionServiceOf(ctx) {
+  try {
+    const provided = ctx.get?.("permissionPresets");
+    if (provided) return provided;
+  } catch {
+    // No service store on this context.
+  }
+  try {
+    return ctx.permissionPresets ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** The 0.1.x desktop RPC bridge, when this host still has one. */
 function apiProxyOf(ctx) {
   // `ctx.get` reads the service store without an inject requirement and returns
@@ -702,6 +717,7 @@ export class PhoneConnections {
         provider: agent.options.provider,
         model: agent.options.model,
         modelDirectory,
+        permissionDirectory: this.permissionDirectory(agent),
         integrationVersion: INTEGRATION_VERSION,
         ...(bridgeSessionId ? { bridgeSessionId } : {}),
         ...(reconnecting ? { reconnect: true } : {}),
@@ -981,6 +997,57 @@ export class PhoneConnections {
     const apiProxy = apiProxyOf(this.ctx);
     if (typeof apiProxy?.respond !== "function") throw new Error("This DSH Desktop build cannot answer questions from the phone");
     return await apiProxy.respond({ type: "client-response", rpcId, result });
+  }
+
+  /**
+   * The permission presets this deployment offers, plus the one in force here.
+   *
+   * DSH's "permission" is two knobs — sandbox level and approval policy — bundled as
+   * presets by the `permissionPresets` service. The phone only needs names and labels;
+   * the sandbox level travels along so a reader can tell what a preset actually allows.
+   */
+  permissionDirectory(agent) {
+    const service = permissionServiceOf(this.ctx);
+    const catalog = typeof service?.catalog === "function" ? service.catalog() : [];
+    const current = typeof service?.current === "function" ? service.current(agent.session) : null;
+    const options = catalog.slice(0, 12).map((option) => {
+      const name = clipped(option?.value, 60);
+      if (!name) return null;
+      let spec = null;
+      try {
+        spec = typeof service?.specOf === "function" ? service.specOf(name) : null;
+      } catch {
+        spec = null;
+      }
+      return {
+        name,
+        label: clipped(option?.name, 80) || name,
+        ...(option?.description ? { description: clipped(option.description, 300) } : {}),
+        ...(spec?.sandbox ? { sandbox: clipped(spec.sandbox, 40) } : {}),
+        ...(spec?.approval ? { approval: clipped(spec.approval, 40) } : {}),
+      };
+    }).filter(Boolean);
+    return { current: clipped(current, 60) || null, options };
+  }
+
+  /** Switch this conversation's permission preset, if the deployment exposes them. */
+  async selectPermission(state, command) {
+    const service = permissionServiceOf(this.ctx);
+    if (typeof service?.set !== "function") {
+      await this.reportCommandResult(state, command.requestId, {
+        ok: false,
+        error: "这个 DSH Desktop 版本没有提供权限预设（permissionPresets）",
+      });
+      return;
+    }
+    const name = clipped(command.name, 60);
+    try {
+      service.set(state.agent.session, name);
+      const applied = typeof service.current === "function" ? service.current(state.agent.session) : name;
+      await this.reportCommandResult(state, command.requestId, { ok: true, selected: applied });
+    } catch (error) {
+      await this.reportCommandResult(state, command.requestId, { ok: false, error: textFromError(error) });
+    }
   }
 
   async modelDirectory(agent) {
@@ -1407,6 +1474,8 @@ export class PhoneConnections {
             }
           } else if (command.kind === "answer-question" || command.kind === "cancel-question") {
             await this.answerQuestion(state, command);
+          } else if (command.kind === "select-permission") {
+            await this.selectPermission(state, command);
           } else if (command.kind === "create-session") {
             await this.createSession(state, command);
           } else if (command.kind === "answer-approval") {

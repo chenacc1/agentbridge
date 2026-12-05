@@ -34,6 +34,25 @@ function normalizeSelection(value) {
   return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) };
 }
 
+function normalizePermissionDirectory(value) {
+  if (!value || typeof value !== "object") return null;
+  const options = Array.isArray(value.options) ? value.options.slice(0, 12).flatMap((option) => {
+    if (!option || typeof option !== "object") return [];
+    const name = String(option.name ?? "").slice(0, 60);
+    if (!name) return [];
+    return [{
+      name,
+      label: String(option.label ?? name).slice(0, 80),
+      ...(option.description ? { description: String(option.description).slice(0, 300) } : {}),
+      ...(option.sandbox ? { sandbox: String(option.sandbox).slice(0, 40) } : {}),
+      ...(option.approval ? { approval: String(option.approval).slice(0, 40) } : {}),
+    }];
+  }) : [];
+  if (!options.length) return null;
+  const current = String(value.current ?? "").slice(0, 60) || null;
+  return { current: options.some((option) => option.name === current) ? current : null, options };
+}
+
 function normalizeModelDirectory(value) {
   if (!value || typeof value !== "object") return null;
   const current = normalizeSelection(value.current);
@@ -189,7 +208,7 @@ export class DshDesktopChannelManager {
     return true;
   }
 
-  register({ providerSessionId, cwd, title, provider, model, modelDirectory, integrationVersion = 0 }) {
+  register({ providerSessionId, cwd, title, provider, model, modelDirectory, permissionDirectory, integrationVersion = 0 }) {
     let state = this.#byProvider.get(providerSessionId);
     if (!state) {
       state = {
@@ -219,6 +238,7 @@ export class DshDesktopChannelManager {
     state.provider = provider || null;
     state.model = model || null;
     state.modelDirectory = normalizeModelDirectory(modelDirectory);
+    state.permissionDirectory = normalizePermissionDirectory(permissionDirectory);
     state.integrationVersion = Number.isSafeInteger(integrationVersion) ? integrationVersion : 0;
     state.commands = [];
     state.nextCommandSeq = 0;
@@ -293,6 +313,7 @@ export class DshDesktopChannelManager {
       provider: state.provider,
       model: state.model,
       modelDirectory: state.modelDirectory,
+      permissionDirectory: state.permissionDirectory,
       lastSeenAt: state.lastSeenAt,
     };
   }

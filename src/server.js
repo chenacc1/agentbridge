@@ -1002,6 +1002,10 @@ export async function createBridge(options = {}) {
         const body = await readJson(req);
         return json(res, 202, await sessions.send({ sessionId: match[1], ...body, device }));
       }
+      if (req.method === "POST" && (match = url.pathname.match(/^\/api\/sessions\/([^/]+)\/permission$/))) {
+        const body = await readJson(req);
+        return json(res, 200, await sessions.selectPermission({ sessionId: match[1], ...body, device }));
+      }
       if (req.method === "POST" && (match = url.pathname.match(/^\/api\/sessions\/([^/]+)\/model$/))) {
         const body = await readJson(req);
         return json(res, 200, await sessions.selectModel({ sessionId: match[1], ...body, device }));
