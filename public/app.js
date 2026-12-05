@@ -44,6 +44,8 @@ const model = {
   deepSearch: { query: "", loading: false, hits: [], error: "", truncated: false },
   deepSearchTimer: null,
   pendingAttachments: [],
+  // 待批准请求：approval.requested 加入、approval.resolved 移除，用于会话头状态胶囊
+  pendingApprovals: new Set(),
 };
 
 const DRAWER_KEY = "agentbridge.drawer.expansion";
@@ -94,6 +96,8 @@ function setDrawerOpen(open) {
   const mask = $("#drawer-mask");
   const toggle = $("#drawer-toggle");
   if (!drawer || !toggle) return;
+  // 首次渲染时也会走到“关闭”分支；那不是用户操作，抢焦点会让左上角一直挂着一圈焦点环。
+  const wasOpen = model.drawer.open;
   // On a wide window the drawer is the permanent sidebar: "closing" it would
   // leave the console with no navigation at all.
   if (drawerIsPermanent()) {
@@ -103,11 +107,14 @@ function setDrawerOpen(open) {
     mask.classList.remove("open");
     mask.hidden = true;
     toggle.setAttribute("aria-expanded", "true");
+    document.body.classList.remove("drawer-open");
     renderDrawer();
     return;
   }
   model.drawer.open = open;
   drawer.classList.toggle("open", open);
+  // 汉堡按钮在手机上固定于左上角、层级高于抽屉；抽屉打开时必须立刻让位。
+  document.body.classList.toggle("drawer-open", open);
   if (open) {
     drawer.removeAttribute("inert");
     mask.hidden = false;
@@ -121,7 +128,7 @@ function setDrawerOpen(open) {
   mask.classList.remove("open");
   mask.hidden = true;
   toggle.setAttribute("aria-expanded", "false");
-  toggle.focus({ preventScroll: true });
+  if (wasOpen) toggle.focus({ preventScroll: true });
 }
 
 function drawerSessionRow(session, currentSessionId) {
@@ -165,18 +172,22 @@ function renderDrawer() {
     return;
   }
 
-  tree.innerHTML = groups.map((group) => {
+  // 两级结构：第一张卡只放 Agent，第二张卡只放当前展开 Agent 的项目/会话。
+  const heads = [];
+  const blocks = [];
+  for (const group of groups) {
     const badgeClass = group.capability === "attach" ? " attach" : group.capability === "unavailable" ? " unavailable" : "";
-    const head = `<button class="drawer-agent" data-agent="${escapeHtml(group.id)}" type="button" aria-expanded="${group.expanded ? "true" : "false"}">
+    heads.push(`<button class="drawer-agent" data-agent="${escapeHtml(group.id)}" type="button" aria-expanded="${group.expanded ? "true" : "false"}">
       <svg class="drawer-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
       <span class="drawer-agent-label">${escapeHtml(group.label)}</span>
       <span class="drawer-agent-badge${badgeClass}">${escapeHtml(group.capabilityLabel)}</span>
       <span class="drawer-agent-count">${group.sessionCount || ""}</span>
-    </button>`;
+    </button>`);
     if (group.empty) {
-      return `<div class="drawer-group">${head}<p class="drawer-empty">${escapeHtml(group.note ?? "没有可用的会话记录")}</p></div>`;
+      blocks.push(`<p class="drawer-empty">${escapeHtml(group.note ?? "没有可用的会话记录")}</p>`);
+      continue;
     }
-    if (!group.expanded) return `<div class="drawer-group">${head}</div>`;
+    if (!group.expanded) continue;
     const projects = group.workspaces.map((project) => {
       const rows = project.sessions.map((entry) => drawerSessionRow(entry, model.selectedId)).join("");
       if (project.skipProjectRow) {
@@ -191,8 +202,16 @@ function renderDrawer() {
         ${project.expanded ? `<div class="drawer-sessions">${rows}</div>` : ""}
       </div>`;
     }).join("");
-    return `<div class="drawer-group">${head}<div class="drawer-projects">${projects}</div></div>`;
-  }).join("");
+    blocks.push(`<div class="drawer-projects" data-agent-block="${escapeHtml(group.id)}">${projects}</div>`);
+  }
+  const agentCount = groups.length;
+  const projectCount = groups.reduce((total, group) => total + (group.expanded ? group.workspaces.length : 0), 0);
+  tree.innerHTML = `<div class="drawer-group drawer-agents-card">`
+    + `<div class="drawer-card-head"><span>Agent</span><b>${agentCount}</b></div>`
+    + `${heads.join("")}</div>`
+    + `<div class="drawer-group drawer-projects-card">`
+    + `<div class="drawer-card-head"><span>项目</span><b>${projectCount}</b></div>`
+    + `${blocks.join("") || '<p class="drawer-empty">选择一个 Agent 查看项目</p>'}</div>`;
 }
 
 // Formulas are the only block type needing a real typesetting engine, and most
@@ -391,9 +410,11 @@ function showStaleBanner(kind) {
 function toast(message) {
   const element = $("#toast");
   element.textContent = message;
-  element.hidden = false;
+  // 设计方案的 toast 常驻 DOM，用 .show 控制 opacity/transform；
+  // hidden 属性会让浏览器跳过 .24s 的过渡，所以这里不用它。
+  element.classList.add("show");
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { element.hidden = true; }, 4200);
+  toast.timer = setTimeout(() => { element.classList.remove("show"); }, 4200);
 }
 
 // WeChat's webview does not always expose the async clipboard API, so a hidden
@@ -673,7 +694,12 @@ function renderModelControl(session, ownsControl) {
   // Agent can switch models at all, and say why it is locked.
   const supported = adapter ? adapter.capabilities?.selectModel !== false : true;
   control.hidden = !supported;
-  if (!supported) return;
+  if (!supported) {
+    // 弹层已经挂在 body 下，不再随 #model-control 的 display:none 一起消失。
+    $("#model-panel").hidden = true;
+    $("#reasoning-panel").hidden = true;
+    return;
+  }
   const isCcSwitch = directory?.source === "cc-switch";
   const label = isCcSwitch ? "CC Switch 模型" : session.adapterId === "deepseek-harness-desktop" ? "DSH 模型" : session.adapterId === "codex" ? "Codex 模型" : "会话模型";
   $("#model-label").textContent = label;
@@ -716,6 +742,37 @@ function renderModelControl(session, ownsControl) {
                   : directory.routable ? "模型列表来自当前 DSH Desktop 配置。" : "当前 Agent 模型不可路由。";
 }
 
+/**
+ * One readable sentence for the hero, never the raw Markdown.
+ *
+ * The hero description is a line of prose in the design, but the last assistant
+ * message can start with a heading, a table or a bold lead-in. Those syntax marks
+ * used to leak into the panel (`**…** ## 结果 | 事件 | …`), which made a container
+ * that is supposed to read as a clean summary look broken. Pick the first line that
+ * is prose, then strip the inline markers.
+ */
+function heroSummary(value) {
+  const lines = String(value ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const structural = (line) => (
+    /^```/.test(line)
+    || /^#{1,6}\s/.test(line)
+    || line.includes("|")
+    || /^([-*_]\s*){3,}$/.test(line)
+  );
+  const candidate = lines.find((line) => !structural(line)) ?? lines[0] ?? "";
+  return candidate
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/^>\s?/, "")
+    .replace(/^([-*+]|\d+\.)\s+/, "")
+    .replace(/[*_~#]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+}
+
 function renderSession() {
   const session = currentSession();
   $("#empty-state").hidden = Boolean(session);
@@ -754,9 +811,51 @@ function renderSession() {
   // turn that has not even been started yet.
   const busy = session.status === "running" || session.status === "stopping";
   const canSend = !desktopOffline && session.status !== "starting" && (!session.controller || ownsControl);
-  $("#control-status").textContent = ownsControl
+  const controlLine = $("#control-status");
+  controlLine.textContent = ownsControl
     ? `当前由此设备控制，租约至 ${new Date(session.controller.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
     : session.controller ? `当前由 ${session.controller.deviceName} 控制` : "发送首条消息时自动获得控制权";
+  // 设计稿的 hero 没有这一行：自己控制或还没控制时，输入框占位已经把话说清楚了；
+  // 只有别的设备正在控制时才必须留下这句警告。
+  controlLine.hidden = ownsControl || !session.controller;
+  // 会话头状态胶囊：待批准优先于运行态，数量和文案都从同一处状态派生。
+  const pending = model.pendingApprovals.size;
+  const pill = $("#session-pill");
+  if (pill) {
+    const wanted = pending > 0 ? "waiting"
+      : session.status === "running" ? "running"
+        : session.status === "stopping" ? "stopping"
+          : session.status === "failed" ? "failed" : "ready";
+    pill.dataset.state = wanted;
+    $("#session-pill-text").textContent = wanted === "waiting" ? "待批准"
+      : wanted === "running" ? "进行中"
+        : wanted === "stopping" ? "正在停止"
+          : wanted === "failed" ? "失败" : "已完成";
+    const count = $("#session-pill-count");
+    count.hidden = !pending;
+    if (pending) count.textContent = String(pending);
+    const round = $("#session-round");
+    if (round) round.textContent = String(Math.max(1, session.usage?.turns ?? 1));
+    const stuckStatus = $("#stuck-status");
+    if (stuckStatus) {
+      stuckStatus.dataset.state = wanted;
+      $("#stuck-status-text").textContent = pending > 0
+        ? `待批准 ${pending}`
+        : wanted === "running" ? "进行中"
+          : wanted === "stopping" ? "正在停止"
+            : wanted === "failed" ? "失败" : "已完成";
+    }
+  }
+  // hero 摘要：取最近一条已完成的 Agent 消息，限两行。
+  const summary = $("#session-summary");
+  if (summary) {
+    const last = [...model.events].reverse().find(
+      (entry) => entry.kind === "message.completed" && entry.payload?.role === "assistant"
+    );
+    const text = heroSummary(last?.payload?.text);
+    summary.hidden = !text;
+    if (text) summary.textContent = text;
+  }
   $("#take-control").hidden = ownsControl || !session.controller;
   $("#composer").querySelector("button").disabled = !canSend;
   $("#message-input").disabled = !canSend;
@@ -772,6 +871,17 @@ function renderSession() {
   // out, and it must not look like the turn simply finished.
   stopButton.hidden = !busy;
   stopButton.disabled = !ownsControl || session.status === "stopping";
+  // hero 卡内的动作只是工具条按钮的镜像：状态与禁用逐帧同步。
+  const heroTake = $("#hero-take");
+  const heroStop = $("#hero-stop");
+  if (heroTake) {
+    heroTake.hidden = $("#take-control").hidden;
+    heroTake.disabled = $("#take-control").disabled;
+  }
+  if (heroStop) {
+    heroStop.hidden = stopButton.hidden;
+    heroStop.disabled = stopButton.disabled;
+  }
   // A pending "点击确认" must survive a re-render, or the second tap looks like the
   // first one again.
   if (Date.now() > (model.stopConfirmUntil ?? 0)) {
@@ -782,6 +892,9 @@ function renderSession() {
     : session.status === "stopping" ? "停止请求已发出，等 Agent 结束本轮" : "停止当前执行";
   renderModelControl(session, ownsControl);
   renderAutoApprove(session);
+  // 工具条只在真的有控件时占一行；否则 hero 和对话之间会留一条 44px 的空带。
+  const tools = document.querySelector(".session-tools");
+  if (tools) tools.hidden = $("#model-control").hidden && $("#auto-approve-toggle").hidden;
   renderQueuedMessages(session);
   renderUsage(session);
   applyConnection();
@@ -932,6 +1045,11 @@ function connectEvents() {
     if (event.eventId && model.eventIds.has(event.eventId)) return;
     if (event.eventId) model.eventIds.add(event.eventId);
     absorbEvent(model.events, model.deltaEvents, event);
+    if (event.kind === "approval.requested" && event.payload?.approvalId) {
+      model.pendingApprovals.add(event.payload.approvalId);
+    } else if (event.kind === "approval.resolved" && event.payload?.approvalId) {
+      model.pendingApprovals.delete(event.payload.approvalId);
+    }
     // Announce only completed messages and recognized status changes; deltas
     // and tool chatter would spam the polite live region on every token.
     if (event.kind === "message.completed") {
@@ -1256,7 +1374,8 @@ $("#access-form").addEventListener("submit", async (event) => {
 // A wide window keeps the drawer as a permanent sidebar, so closing it there would
 // hide the only navigation the console has.
 function drawerIsPermanent() {
-  return window.matchMedia("(min-width: 781px)").matches;
+  // 与设计方案的断点一致（≤980 是滑出抽屉，≥981 是常驻侧栏）。
+  return window.matchMedia("(min-width: 981px)").matches;
 }
 
 function selectDrawerSession(sessionId) {
@@ -1614,6 +1733,7 @@ async function init() {
   model.lastSeq = 0;
   model.events = [];
   model.eventIds = new Set();
+  model.pendingApprovals.clear();
   indexDeltas(model.events, model.deltaEvents);
   renderedEntries = [];
   model.sessionSignature = "";
@@ -1998,8 +2118,8 @@ function renderDrawerNotifications() {
   note.textContent = notifications.muted
     ? `静音中（${notifications.format}${channel}）`
     : `推送中（${notifications.format}${channel}）`;
-  toggle.textContent = notifications.muted ? "开启" : "静音";
-  toggle.setAttribute("aria-pressed", String(Boolean(notifications.muted)));
+  toggle.setAttribute("aria-checked", String(Boolean(notifications.muted)));
+  toggle.setAttribute("title", notifications.muted ? "取消静音" : "静音");
 }
 
 $("#drawer-notify-toggle")?.addEventListener("click", async () => {
@@ -2023,6 +2143,11 @@ const pickers = {
   model: { trigger: "#model-trigger", panel: "#model-panel", options: "#model-options", select: "#model-select", value: "#model-trigger-value", search: "#model-search" },
   reasoning: { trigger: "#reasoning-trigger", panel: "#reasoning-panel", options: "#reasoning-options", select: "#reasoning-select", value: "#reasoning-trigger-value", search: null },
 };
+
+// 固定弹层必须活在 .app 之外。.app 是 isolation:isolate 的玻璃窗口，会把
+// backdrop-filter 的背板切断：白 4% + blur 只剩“透明”，没有磨砂。挂到 body 上，
+// 弹层仍由 placePopover() 按视口定位，事件监听和 ID 全部不变。
+for (const panel of document.querySelectorAll(".glass-popover")) document.body.append(panel);
 
 function closePickers(except) {
   for (const [name, config] of Object.entries(pickers)) {
@@ -2114,7 +2239,8 @@ for (const [name, config] of Object.entries(pickers)) {
 }
 
 document.addEventListener("click", (event) => {
-  if (event.target.closest(".picker")) return;
+  // 弹层挂在 body 下，已不在 .picker 里面；点搜索框/选项不能当成“点外面”。
+  if (event.target.closest(".picker") || event.target.closest(".picker-panel")) return;
   closePickers(null);
 });
 
@@ -2148,7 +2274,7 @@ document.addEventListener("keydown", (event) => {
 // 右对齐会向左溢出，左对齐会向右溢出，所以两端都夹住，下方放不下时翻到上方。
 
 const POPOVER_MARGIN = 8;
-const POPOVER_GAP = 6;
+const POPOVER_GAP = 8;
 
 function placePopover(panel, trigger) {
   if (!panel || !trigger) return;
@@ -2270,4 +2396,67 @@ function renderQuickNav() {
   window.addEventListener("scroll", renderQuickNav, { passive: true, capture: true });
   $("#event-log")?.addEventListener("scroll", renderQuickNav, { passive: true });
   window.addEventListener("resize", renderQuickNav);
+})();
+// 会话头在页面滚过之后固定：紧凑横栏保留状态、模型、自动放行、停止。
+(() => {
+  const header = document.querySelector(".session-header");
+  if (!header) return;
+  const sync = () => {
+    const stuck = window.scrollY > 40;
+    header.classList.toggle("stuck", stuck);
+  };
+  window.addEventListener("scroll", sync, { passive: true, capture: true });
+  document.querySelector("#event-log")?.addEventListener("scroll", sync, { passive: true });
+  window.addEventListener("resize", sync);
+  sync();
+})();
+
+// hero 卡内动作代理到工具条里的原按钮，避免复制任何业务逻辑。
+(() => {
+  const heroTake = document.querySelector("#hero-take");
+  const heroStop = document.querySelector("#hero-stop");
+  heroTake?.addEventListener("click", () => document.querySelector("#take-control")?.click());
+  heroStop?.addEventListener("click", () => document.querySelector("#stop-session")?.click());
+})();
+
+// 连接与设备弹层：只搬节点，不改任何业务逻辑；ID、事件绑定全部保留。
+(() => {
+  if (document.getElementById("conn-sheet")) return;
+  const mask = document.createElement("div");
+  mask.className = "conn-mask";
+  mask.hidden = true;
+  const sheet = document.createElement("section");
+  sheet.className = "conn-sheet";
+  sheet.id = "conn-sheet";
+  sheet.hidden = true;
+  sheet.setAttribute("aria-label", "连接与设备");
+  sheet.innerHTML = '<header class="conn-head"><div><h2>连接与设备</h2>'
+    + '<p>配对、设备授权、通知与本机服务</p></div>'
+    + '<button class="conn-close iconbtn ballbtn" type="button" aria-label="关闭">'
+    + '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg></button></header>'
+    + '<div class="conn-body"></div>';
+  document.body.append(mask, sheet);
+
+  const body = sheet.querySelector(".conn-body");
+  // 配对、设备、通知与安全停止全部收进「连接与设备」弹层：宽屏和手机同一套结构，
+  // 入口只有顶栏机器名和侧栏那一行，主界面保持设计方案的两栏。
+  const blocks = [
+    document.querySelector("#desktop-pairing"),
+    document.querySelector("#return-entry"),
+  ].filter(Boolean);
+  for (const block of new Set(blocks)) body.append(block);
+
+  const set = (open) => { sheet.hidden = !open; mask.hidden = !open; };
+  window.openConnSheet = () => set(true);
+  document.querySelector("#open-conn")?.addEventListener("click", () => {
+    setDrawerOpen(false);
+    set(true);
+    requestAnimationFrame(() => document.querySelector(".conn-close")?.focus({ preventScroll: true }));
+  });
+  document.querySelector(".machine-name")?.addEventListener("click", () => set(true));
+  sheet.querySelector(".conn-close").addEventListener("click", () => set(false));
+  mask.addEventListener("click", () => set(false));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !sheet.hidden) set(false);
+  });
 })();

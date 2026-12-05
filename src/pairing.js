@@ -81,6 +81,31 @@ export class PairingManager {
     return null;
   }
 
+  /**
+   * Push a still-valid session's expiry back to a full TTL once it is past the
+   * halfway point of its window.
+   *
+   * A phone that opens the console every day should not be asked to scan a QR
+   * again just because the original 3-day window ran out: renewal keeps a used
+   * device paired for as long as it keeps being used, while an idle session
+   * still dies on schedule. Only the holder of a valid token reaches this
+   * (callers authenticate first), and the extension never exceeds one TTL from
+   * now, so it cannot be banked up.
+   *
+   * Returns `{ expiresAt }` when the session was extended, `null` when it is
+   * still in its first half (or no longer valid).
+   */
+  renewIfNeeded(id) {
+    const session = this.#sessions.get(id);
+    if (!session || session.revoked) return null;
+    const now = this.now();
+    if (session.expiresAt <= now) return null;
+    if (session.expiresAt - now > this.sessionTtlMs / 2) return null;
+    session.expiresAt = now + this.sessionTtlMs;
+    this.#persist();
+    return { expiresAt: session.expiresAt };
+  }
+
   revoke(id) {
     const session = this.#sessions.get(id);
     if (!session || session.revoked) return false;

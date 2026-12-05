@@ -258,8 +258,7 @@ try {
         borderColor: style.borderTopColor,
         radius: style.borderTopLeftRadius,
         blur: style.backdropFilter || style.webkitBackdropFilter,
-        halo: getComputedStyle(el, '::after').content,
-        rim: getComputedStyle(el, '::before').boxShadow,
+        shadow: style.boxShadow,
       };
     };
     const nativeSelect = getComputedStyle(document.querySelector('#model-select'));
@@ -298,9 +297,10 @@ try {
   same(styleAudit.picker, styleAudit.sheet, "the model picker popover");
   same(styleAudit.autoPanel, styleAudit.sheet, "the auto-approve popover");
   for (const [name, panel] of [["model picker", styleAudit.picker], ["auto-approve panel", styleAudit.autoPanel]]) {
-    if (!panel || panel.radius !== "20px") problems.push(`${name} radius ${panel?.radius} is not the popover 20px`);
-    if (!panel || panel.halo === "none" || !panel.halo) problems.push(`${name} is missing the shared top halo band`);
-    if (!panel || !String(panel.rim).includes("inset")) problems.push(`${name} is missing the shared rim light`);
+    // 新设计里弹层就是设计方案的 .tool-panel：26px 圆角、磨砂底、靠内阴影交代边缘，
+    // 不再额外画顶部光带与 1px 描边（那套属于旧的 .glass-popover）。
+    if (!panel || panel.radius !== "26px") problems.push(`${name} radius ${panel?.radius} is not the tool panel 26px`);
+    if (!panel || !String(panel.shadow).includes("inset")) problems.push(`${name} is missing the tool panel inset shadow`);
   }
   if (!styleAudit.nativeSelectHidden) problems.push("the native select is still visible, so its OS popup can still appear");
   if (!styleAudit.radioHidden) problems.push("the auto-approve panel still shows native radio dots");

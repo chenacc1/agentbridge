@@ -828,3 +828,126 @@ setTimeout(() => process.exit(0), 20_000).unref();
 
   assert.ok(ready, `expected the plugin to bring a bridge up on port ${port}`);
 });
+
+test("a desktop restart re-attaches only the conversations the phone already paired", async (t) => {
+  const registrations = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (target.endsWith("/api/local/dsh-desktop/expected")) {
+      return Response.json({ providerSessionIds: ["dsh-restore-session"] });
+    }
+    if (target.endsWith("/register")) {
+      registrations.push(JSON.parse(options.body));
+      return Response.json({
+        reconnected: true,
+        session: { id: "bridge-session-1" },
+        project: { cwd: "D:\\work" },
+        channel: {
+          id: "channel-1",
+          token: "test-token",
+          pollPath: "/api/local/dsh-desktop/channels/channel-1/poll",
+          eventsPath: "/api/local/dsh-desktop/channels/channel-1/events",
+          resultsPath: "/api/local/dsh-desktop/channels/channel-1/results",
+        },
+      });
+    }
+    return Response.json({ commands: [] });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const paired = { session: { id: "dsh-restore-session", header: { cwd: "D:\\work", title: "Paired before the update" } }, options: {} };
+  const unpaired = { session: { id: "dsh-never-paired-session", header: { cwd: "D:\\work", title: "Never paired" } }, options: {} };
+  const connections = new PhoneConnections({
+    on() {},
+    apiProxy: {
+      sessions: {
+        async models() {
+          return { result: { ok: false, error: { code: "session-not-found", message: "not in the UI registry" } } };
+        },
+      },
+      llm: {
+        async models() {
+          return { result: { ok: true, value: { groups: [], failures: [] } } };
+        },
+      },
+    },
+    logger: { warn() {} },
+    agents: { list: () => [paired, unpaired] },
+  });
+  t.after(() => connections.dispose("dsh-restore-session"));
+
+  const restored = await connections.restoreKnownConversations();
+  assert.equal(restored, 1);
+  assert.equal(registrations.length, 1, "a never-paired conversation must not reach the bridge");
+  assert.equal(registrations[0].sessionId, "dsh-restore-session");
+  assert.equal(registrations[0].reconnect, true, "restoring must not consume a pairing code");
+  assert.equal(registrations[0].existingOnly, true, "restoring must not mint a bridge session");
+
+  // Restoring twice is a no-op: the conversation is already attached.
+  const again = await connections.restoreKnownConversations();
+  assert.equal(again, 0);
+  assert.equal(registrations.length, 1);
+});
+
+test("opening a paired conversation later re-attaches it as it is created", async (t) => {
+  const registrations = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (target.endsWith("/api/local/dsh-desktop/expected")) {
+      return Response.json({ providerSessionIds: ["dsh-late-open-session"] });
+    }
+    if (target.endsWith("/register")) {
+      registrations.push(JSON.parse(options.body));
+      return Response.json({
+        reconnected: true,
+        session: { id: "bridge-session-2" },
+        project: { cwd: "D:\\work" },
+        channel: {
+          id: "channel-2",
+          token: "test-token",
+          pollPath: "/api/local/dsh-desktop/channels/channel-2/poll",
+          eventsPath: "/api/local/dsh-desktop/channels/channel-2/events",
+          resultsPath: "/api/local/dsh-desktop/channels/channel-2/results",
+        },
+      });
+    }
+    return Response.json({ commands: [] });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  let created;
+  const agent = { session: { id: "dsh-late-open-session", header: { cwd: "D:\\work", title: "Opened after the update" } }, options: {} };
+  const connections = new PhoneConnections({
+    on(name, listener) {
+      if (name === "agent/created") created = listener;
+    },
+    apiProxy: {
+      sessions: {
+        async models() {
+          return { result: { ok: false, error: { code: "session-not-found", message: "not in the UI registry" } } };
+        },
+      },
+      llm: {
+        async models() {
+          return { result: { ok: true, value: { groups: [], failures: [] } } };
+        },
+      },
+    },
+    logger: { warn() {} },
+    agents: { list: () => [] },
+  });
+  t.after(() => connections.dispose("dsh-late-open-session"));
+
+  assert.equal(typeof created, "function", "the plugin must listen for reopened conversations");
+  created({ agent });
+  const deadline = Date.now() + 3_000;
+  while (!registrations.length && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(registrations.length, 1);
+  assert.equal(registrations[0].sessionId, "dsh-late-open-session");
+  assert.equal(registrations[0].reconnect, true);
+  assert.equal(registrations[0].existingOnly, true);
+});

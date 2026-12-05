@@ -234,7 +234,7 @@ function entryFor(event, label, text, className, supportsMarkdown, { formatMessa
   const entry = {
     key: entryKey(event),
     className,
-    html: `<time class="event-time">${formatTime(event.time, formatMessageTime)}</time><div class="event-body"><strong>${escapeHtml(label)}</strong><div class="message-markdown">${content}</div>${attachments}</div>`,
+    html: `<span class="who2">${escapeHtml(label)}</span><div class="event-body"><strong class="event-role">${escapeHtml(label)}</strong><div class="message-markdown">${content}</div>${attachments}<time class="event-time">${formatTime(event.time, formatMessageTime)}</time></div>`,
   };
   if (stable) rememberEntry(cache, event, entry);
   return entry;
@@ -294,7 +294,8 @@ function toolEntry(event, label, text, options) {
   const { name, purpose, suffix } = toolSummary(event);
   const headline = purpose ? `调用 ${name} · ${purpose}${suffix}` : `调用 ${name}${suffix}`;
   const details = body
-    ? `<details class="tool-output"><summary>详情</summary><pre>${escapeHtml(body)}</pre></details>`
+    ? `<details class="tool-output"><summary>展开完整输出</summary><pre>${escapeHtml(body)}</pre></details>`
+      + `<button class="tool-copy" type="button" data-copy-tool="${escapeHtml(body)}">复制命令</button>`
     : "";
   // A screenshot produced by a tool is the result, not a detail: it stays visible
   // under the one-line summary while the command and its text stay folded away.
@@ -302,7 +303,7 @@ function toolEntry(event, label, text, options) {
   const entry = {
     key: entryKey(event),
     className: "tool tool-compact",
-    html: `<time class="event-time">${formatTime(event.time, options.formatMessageTime)}</time><div class="event-body"><strong>${escapeHtml(label)}</strong><p class="tool-line">${escapeHtml(headline)}</p>${attachments}${details}</div>`,
+    html: `<span class="who2">${escapeHtml(label)}</span><div class="event-body"><strong class="event-role">${escapeHtml(label)}</strong><p class="tool-line">${escapeHtml(headline)}</p>${attachments}${details}<time class="event-time">${formatTime(event.time, options.formatMessageTime)}</time></div>`,
   };
   return rememberEntry(options.cache, event, entry);
 }
@@ -313,7 +314,7 @@ function approvalEntry(event, options) {
   const entry = {
     key: entryKey(event),
     className: "",
-    html: `<time class="event-time">${formatTime(event.time, options.formatMessageTime)}</time><div class="event-body approval-entry"><strong>需要你的批准</strong><p>${escapeHtml(event.payload.method)}\n${escapeHtml(request)}</p><div class="approval-actions"><button class="approve" data-approval="${event.payload.approvalId}" data-decision="approve" type="button">仅本次批准</button><button class="deny" data-approval="${event.payload.approvalId}" data-decision="deny" type="button">拒绝</button></div></div>`,
+    html: `<span class="who2">批准</span><div class="event-body approval-entry"><strong class="event-role">需要你的批准</strong><p class="ahead">需要批准 · ${escapeHtml(event.payload.method)}</p><code class="approval-code">${escapeHtml(request)}</code><div class="approval-actions"><button class="approve" data-approval="${event.payload.approvalId}" data-decision="approve" type="button">仅本次批准</button><button class="deny" data-approval="${event.payload.approvalId}" data-decision="deny" type="button">拒绝</button></div><time class="event-time">${formatTime(event.time, options.formatMessageTime)}</time></div>`,
   };
   return rememberEntry(options.cache, event, entry);
 }
@@ -362,9 +363,9 @@ function inputEntry(event, options, settledOutcome) {
     // keep offering its buttons until the whole list re-rendered.
     key: settled ? `settled:${entryKey(event)}` : entryKey(event),
     className: settled ? "settled" : "",
-    html: `<time class="event-time">${formatTime(event.time, options.formatMessageTime)}</time><div class="event-body input-entry${settled ? " is-settled" : ""}"><strong>${settled ? "Agent 的提问" : "Agent 在等你回答"}</strong>${blocks}${footnote}`
+    html: `<span class="who2">提问</span><div class="event-body input-entry${settled ? " is-settled" : ""}"><strong class="event-role">${settled ? "Agent 的提问" : "Agent 在等你回答"}</strong>${blocks}${footnote}`
       + (settled ? "" : `<div class="approval-actions"><button class="approve" data-input-submit="${requestId}" type="button">提交回答</button><button class="deny" data-input-cancel="${requestId}" type="button">跳过</button></div>`)
-      + "</div>",
+      + `<time class="event-time">${formatTime(event.time, options.formatMessageTime)}</time></div>`,
   };
   return rememberEntry(options.cache, event, entry, cacheKey);
 }
@@ -386,7 +387,7 @@ function collapsedEntry(event, label, summary, text, className, options) {
   const entry = {
     key: entryKey(event),
     className,
-    html: `<time class="event-time">${formatTime(event.time, options.formatMessageTime)}</time><div class="event-body"><strong>${escapeHtml(label)}</strong><details class="step-detail"><summary>${escapeHtml(summary)}</summary><div class="message-markdown">${content}</div></details></div>`,
+    html: `<span class="who2">${escapeHtml(label)}</span><div class="event-body"><strong class="event-role">${escapeHtml(label)}</strong><details class="step-detail"><summary>${escapeHtml(summary)}</summary><div class="message-markdown">${content}</div></details><time class="event-time">${formatTime(event.time, options.formatMessageTime)}</time></div>`,
   };
   return stable ? rememberEntry(options.cache, event, entry) : entry;
 }

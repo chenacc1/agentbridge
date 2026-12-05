@@ -207,8 +207,8 @@ const ASSET_VERSIONS = new Map();
 // file under public/ must take effect on the next request, exactly as it did before
 // versioning existed. Only a real content change pays for the rebuild.
 const SHELL_SOURCES = [
-  "index.html", "styles.css", "app.js", "skin.js", "adapter-capabilities.js", "workspace-navigation.js",
-  "markdown.js", "highlight.js", "transcript.js", "command-id.js", "background.jpg",
+  "index.html", "styles.css", "app.js", "skin.js", "liquid-engine.js", "adapter-capabilities.js",
+  "workspace-navigation.js", "markdown.js", "highlight.js", "transcript.js", "command-id.js", "background.jpg",
 ];
 let SHELL_HTML = null;
 let SHELL_KEY = null;
@@ -231,8 +231,9 @@ function assetVersion(content) {
 
 async function buildShell() {
   const read = (file) => readFile(path.join(publicDir, file));
-  const [html, css, app, skin, adapterCaps, navigation, markdown, highlight, transcript, commandId, background] = await Promise.all([
-    read("index.html"), read("styles.css"), read("app.js"), read("skin.js"), read("adapter-capabilities.js"),
+  const [html, css, app, skin, engine, adapterCaps, navigation, markdown, highlight, transcript, commandId, background] = await Promise.all([
+    read("index.html"), read("styles.css"), read("app.js"), read("skin.js"), read("liquid-engine.js"),
+    read("adapter-capabilities.js"),
     read("workspace-navigation.js"), read("markdown.js"), read("highlight.js"),
     read("transcript.js"), read("command-id.js"), read("background.jpg"),
   ]);
@@ -241,12 +242,12 @@ async function buildShell() {
   // which imports it), and the modules are a few dozen KB — so one stamp is both
   // simpler and correct. The photo gets its own, because it is the only large asset
   // and the stylesheet can carry its version.
-  const jsBundle = Buffer.concat([app, skin, adapterCaps, navigation, markdown, highlight, transcript, commandId]);
+  const jsBundle = Buffer.concat([app, skin, engine, adapterCaps, navigation, markdown, highlight, transcript, commandId]);
   const jsVersion = assetVersion(jsBundle);
   const photoVersion = assetVersion(background);
   const cssText = css.toString("utf8").replace(/url\("\/background\.jpg"\)/g, `url("/background.jpg?v=${photoVersion}")`);
   const cssVersion = assetVersion(Buffer.from(cssText, "utf8"));
-  for (const file of ["app.js", "skin.js", "adapter-capabilities.js", "workspace-navigation.js", "markdown.js", "highlight.js", "transcript.js", "command-id.js"]) {
+  for (const file of ["app.js", "skin.js", "liquid-engine.js", "adapter-capabilities.js", "workspace-navigation.js", "markdown.js", "highlight.js", "transcript.js", "command-id.js"]) {
     ASSET_VERSIONS.set(`/${file}`, jsVersion);
   }
   ASSET_VERSIONS.set("/styles.css", cssVersion);
@@ -256,6 +257,9 @@ async function buildShell() {
   for (const file of ["adapter-capabilities.js", "workspace-navigation.js", "markdown.js", "highlight.js", "transcript.js", "command-id.js"]) {
     appText = appText.split(`from "/${file}"`).join(`from "/${file}?v=${jsVersion}"`);
   }
+  // skin.js 引入玻璃球的 WebGL 引擎；这一步不加版本，浏览器会一直按 no-store 重取。
+  const skinText = skin.toString("utf8")
+    .split('from "/liquid-engine.js"').join(`from "/liquid-engine.js?v=${jsVersion}"`);
   // transcript.js imports markdown.js and highlight.js, which app.js never mentions.
   const transcriptText = transcript.toString("utf8")
     .split('from "/markdown.js"').join(`from "/markdown.js?v=${jsVersion}"`)
@@ -265,7 +269,7 @@ async function buildShell() {
   shell = shell.split('"/styles.css"').join(`"/styles.css?v=${cssVersion}"`);
   shell = shell.split('"/app.js"').join(`"/app.js?v=${jsVersion}"`);
   shell = shell.split('"/skin.js"').join(`"/skin.js?v=${jsVersion}"`);
-  return { shell, cssText, appText, transcriptText, jsVersion, cssVersion, photoVersion };
+  return { shell, cssText, appText, skinText, transcriptText, jsVersion, cssVersion, photoVersion };
 }
 async function serveStatic(res, pathname, search) {
   if (pathname.startsWith("/vendor/katex/")) return serveKatex(res, pathname);
@@ -274,6 +278,7 @@ async function serveStatic(res, pathname, search) {
     "/pair": ["index.html", "text/html; charset=utf-8"],
     "/app.js": ["app.js", "text/javascript; charset=utf-8"],
     "/skin.js": ["skin.js", "text/javascript; charset=utf-8"],
+    "/liquid-engine.js": ["liquid-engine.js", "text/javascript; charset=utf-8"],
     "/adapter-capabilities.js": ["adapter-capabilities.js", "text/javascript; charset=utf-8"],
     "/workspace-navigation.js": ["workspace-navigation.js", "text/javascript; charset=utf-8"],
     "/markdown.js": ["markdown.js", "text/javascript; charset=utf-8"],
@@ -294,11 +299,13 @@ async function serveStatic(res, pathname, search) {
     ? Buffer.from(shell.cssText, "utf8")
     : pathname === "/app.js"
       ? Buffer.from(shell.appText, "utf8")
-      : pathname === "/transcript.js"
-        ? Buffer.from(shell.transcriptText, "utf8")
-        : pathname === "/" || pathname === "/pair"
-          ? Buffer.from(shell.shell, "utf8")
-          : await readFile(path.join(publicDir, target[0]));
+      : pathname === "/skin.js"
+        ? Buffer.from(shell.skinText, "utf8")
+        : pathname === "/transcript.js"
+          ? Buffer.from(shell.transcriptText, "utf8")
+          : pathname === "/" || pathname === "/pair"
+            ? Buffer.from(shell.shell, "utf8")
+            : await readFile(path.join(publicDir, target[0]));
   res.writeHead(200, {
     "content-type": target[1],
     "cache-control": immutable

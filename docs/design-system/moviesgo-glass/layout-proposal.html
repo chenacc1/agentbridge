@@ -1,0 +1,1045 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>AgentBridge · 布局方案（moviesgo liquid glass）</title>
+<style>
+  /* ===== 令牌（来自 moviesgo-glass.html L13–L43） ===== */
+  :root{
+    --font:"SF Pro Text","SF Pro Display",-apple-system,BlinkMacSystemFont,
+      "Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    --mono:"SFMono-Regular","Cascadia Mono","Segoe UI Mono",Consolas,monospace;
+    --ease:cubic-bezier(.22,1,.36,1);
+    --ink:#0d1b2a; --ink-2:rgba(13,27,42,.64); --ink-3:rgba(13,27,42,.42);
+    --hair:rgba(13,27,42,.10);
+    --cyan-2:#5fc8ff; --cyan-3:#2d82f5; --warm:#ff9d6b;
+    --r-pill:46px; --r-bar:42px; --r-block:30px; --r-pop:26px; --r-row:20px;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  html,body{min-height:100%}
+  body{
+    margin:0;font-family:var(--font);color:var(--ink);background:#cfcfcf;
+    -webkit-font-smoothing:antialiased;text-rendering:geometricPrecision;overflow-x:hidden;
+  }
+  button{font-family:inherit}
+  svg{display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;
+    stroke-linecap:round;stroke-linejoin:round}
+  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+  /* ===== 场景（L49–L104 原样） ===== */
+  .scene{position:fixed;inset:0;z-index:-2;overflow:hidden;pointer-events:none;
+    background:linear-gradient(158deg,#e9e1d8 0%,#d2cac2 30%,#b4aba6 62%,#8d8583 100%)}
+  .scene .blob,.scene .room{position:absolute;pointer-events:none}
+  .b1{width:52vw;height:52vw;left:-16vw;top:-18vw;
+    background:radial-gradient(closest-side,rgba(255,248,235,.95),rgba(255,248,235,0));filter:blur(46px)}
+  .b2{width:46vw;height:40vw;right:-12vw;top:-14vw;
+    background:radial-gradient(closest-side,rgba(198,218,236,.9),rgba(198,218,236,0));filter:blur(48px)}
+  .b3{width:48vw;height:36vw;left:24vw;bottom:-18vw;
+    background:radial-gradient(closest-side,rgba(78,70,68,.55),rgba(78,70,68,0));filter:blur(56px)}
+  .b4{width:16vw;height:60vh;left:12vw;top:22vh;
+    background:linear-gradient(180deg,rgba(255,251,242,.55),rgba(255,251,242,0));filter:blur(50px)}
+  .r1{left:-2vw;bottom:-4vh;width:38vw;height:34vh;border-radius:44% 44% 16% 16%;
+    background:linear-gradient(180deg,rgba(86,76,72,.62),rgba(86,76,72,.04));filter:blur(40px)}
+  .r2{right:-2vw;bottom:4vh;width:22vw;height:38vh;border-radius:18px 18px 6px 6px;
+    background:linear-gradient(180deg,rgba(48,46,48,.55),rgba(48,46,48,.03));filter:blur(38px)}
+  .r3{right:15vw;top:2vh;width:17vw;height:26vh;
+    background:linear-gradient(180deg,rgba(255,255,255,.85),rgba(255,255,255,.06));filter:blur(40px);opacity:.8}
+  .r4{left:23vw;top:-4vh;width:2px;height:66vh;
+    background:linear-gradient(180deg,rgba(255,255,255,0),rgba(255,255,255,.75));filter:blur(9px)}
+  .r5{left:26.6vw;top:-2vh;width:1px;height:56vh;
+    background:linear-gradient(180deg,rgba(255,255,255,0),rgba(255,255,255,.5));filter:blur(8px)}
+  .sheen{position:absolute;inset:-24%;opacity:.5;mix-blend-mode:screen;
+    background:linear-gradient(113deg,transparent 28%,rgba(255,255,255,.5) 42%,
+      rgba(255,255,255,.72) 47%,rgba(255,255,255,.26) 54%,transparent 68%)}
+  .grain{position:absolute;inset:0;opacity:.12;mix-blend-mode:soft-light;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.62'/%3E%3C/svg%3E");
+    background-size:180px 180px}
+  .veil{position:absolute;inset:0;background:
+    radial-gradient(120% 90% at 26% 6%,rgba(255,255,255,.3),rgba(255,255,255,0) 62%),
+    radial-gradient(130% 110% at 88% 92%,rgba(40,32,28,.42),rgba(40,32,28,0) 64%),
+    radial-gradient(110% 90% at 50% 50%,rgba(0,0,0,0) 52%,rgba(50,40,36,.22) 100%),
+    linear-gradient(180deg,rgba(255,255,255,.06),rgba(48,38,34,.16))}
+
+  /* ===== 玻璃 / 面板 / 磨砂（L110–L166、L565） ===== */
+  .glass{position:relative;isolation:isolate;border-radius:var(--r-bar);
+    background:rgba(255,255,255,.15);
+    -webkit-backdrop-filter:blur(22px) saturate(130%);backdrop-filter:blur(22px) saturate(130%);
+    box-shadow:inset -2px -2px 10px rgba(255,255,255,.7),inset 8px 8px 15px rgba(100,100,100,.18)}
+  .glass::before{content:"";position:absolute;inset:0;z-index:3;border-radius:inherit;padding:2px;
+    pointer-events:none;background:linear-gradient(135deg,rgba(255,255,255,.9) 0%,
+      rgba(255,255,255,.05) 35%,rgba(255,255,255,.05) 72%,rgba(255,255,255,.9) 100%);
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    mask-composite:exclude}
+  .glass::after{content:"";position:absolute;inset:0;z-index:1;border-radius:inherit;pointer-events:none;
+    mix-blend-mode:multiply;filter:blur(4px);
+    background:linear-gradient(135deg,rgba(0,0,0,.12),rgba(0,0,0,.02) 50%,rgba(0,0,0,.12))}
+  .glass > *{position:relative;z-index:2}
+  .lift{box-shadow:
+    inset -2px -2px 10px rgba(255,255,255,.7),inset 8px 8px 15px rgba(100,100,100,.18),
+    0 26px 60px -34px rgba(48,38,32,.5)}
+  .panel{position:relative;border-radius:26px;padding:13px;
+    background:linear-gradient(180deg,rgba(255,255,255,.24),rgba(255,255,255,.12));
+    box-shadow:
+      inset -2px -2px 10px rgba(255,255,255,.7),inset 8px 8px 15px rgba(100,100,100,.18),
+      0 26px 60px -34px rgba(48,38,32,.5)}
+  .frost{position:relative;border-radius:var(--r-pill);background:rgba(255,255,255,.10);
+    -webkit-backdrop-filter:blur(14px) saturate(110%);backdrop-filter:blur(14px) saturate(110%);
+    box-shadow:0 20px 28px rgba(0,0,0,.06),
+      -3px -3px 12px rgba(255,255,255,.55) inset,10px 10px 15px rgba(100,100,100,.25) inset}
+  .frost::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+    background:linear-gradient(135deg,#fff 0%,rgba(150,150,150,.3) 11%,rgba(96,96,96,.1) 22%,
+      rgba(96,96,96,.1) 52%,rgba(96,96,96,.1) 77%,rgba(150,150,150,.3) 87%,#fff 100%);
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    mask-composite:exclude}
+
+  /* ===== 外壳 ===== */
+  .stage{position:relative;z-index:2;min-height:100dvh;padding:20px;display:flex}
+  .app{flex:1;min-width:0;display:flex;flex-direction:column;
+    height:calc(100dvh - 40px);min-height:600px;padding:18px 20px;border-radius:44px;--r-bar:44px;
+    background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,.08) 38%,rgba(255,255,255,.14))}
+  .app > .bar,.app > .body{position:relative;z-index:2}
+  /* 整个界面的最底层容器不描边：只留背景与内阴影 */
+  .app::before{content:none}
+
+  /* 顶栏 */
+  .bar{display:flex;align-items:center;gap:12px;height:46px;flex:none}
+  .brand{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;color:var(--ink);text-decoration:none}
+  .brand-mark{position:relative;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;
+    font-size:11px;font-weight:600;color:var(--ink);isolation:isolate}
+  .brand-ab{position:relative;z-index:1;font-size:11px}
+  .status{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:46px;
+    background:rgba(255,255,255,.22);font-size:11px;color:var(--ink);
+    box-shadow:inset 0 0 10px rgba(255,255,255,.18)}
+  .machine{margin-left:auto;font-size:11px;color:var(--ink-3)}
+  .search{display:flex;align-items:center;gap:9px;height:42px;padding:0 14px;border-radius:46px;
+    font-size:12.5px;color:var(--ink-3)}
+  .search .ico{opacity:.5}
+  .search kbd{margin-left:auto;font:9px/1 var(--mono);color:var(--ink-3);
+    padding:4px 6px;border-radius:6px;background:rgba(255,255,255,.34)}
+  .nav{display:flex;align-items:center;gap:4px;height:46px;padding:4px;border-radius:46px;justify-self:center;width:420px;max-width:100%}
+  .nav button{flex:1;height:38px;border:0;border-radius:46px;background:none;
+    font:420 12.5px/1 var(--font);color:rgba(15,32,52,.86)}
+  .nav button[aria-checked="true"]{color:#0f2034}
+  .nav .ind{position:absolute;top:4px;height:38px;border-radius:51px;pointer-events:none;
+    background:rgba(255,255,255,.10);-webkit-backdrop-filter:blur(14px) saturate(110%);
+    backdrop-filter:blur(14px) saturate(110%);
+    box-shadow:0 20px 28px rgba(0,0,0,.06),-3px -3px 12px rgba(255,255,255,.55) inset,
+      10px 10px 15px rgba(100,100,100,.25) inset}
+  .nav .ind::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;
+    background:linear-gradient(135deg,#fff,rgba(150,150,150,.3) 11%,rgba(96,96,96,.1) 22%,
+      rgba(96,96,96,.1) 52%,rgba(96,96,96,.1) 77%,rgba(150,150,150,.3) 87%,#fff);
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    mask-composite:exclude}
+  .actions{display:flex;align-items:center;gap:8px;justify-self:end}
+  .iconbtn{position:relative;display:grid;place-items:center;width:42px;height:42px;border:0;border-radius:50%;
+    background:none;color:var(--ink)}
+  .iconbtn::after{content:none}
+
+  /* 透明玻璃球：108 基准按容器百分比缩放（.gb-body/.gb-e8/.gb-e10/.gb-e9） */
+  .ballbtn{position:relative;isolation:isolate;display:grid;place-items:center;border:0;border-radius:50%;
+    background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+  .ballbtn > :not(.ball){position:relative;z-index:1}
+  .ballbtn:hover .ball{filter:brightness(1.08)}
+  .ball{position:absolute;inset:0;z-index:0;pointer-events:none;border-radius:50%}
+  .ball > span{position:absolute;display:block;border-radius:50%}
+  .gb-body{inset:0;
+    background:linear-gradient(165deg,rgba(255,255,255,.09) 0%,rgba(255,255,255,.016) 52%,rgba(255,255,255,.07) 100%);
+    box-shadow:rgba(0,0,0,.06) 20px 20px 28px,rgba(255,255,255,.62) -3px -3px 15px inset,
+      rgba(120,120,120,.2) 10px 10px 15px inset,rgba(255,255,255,.1) 0 0 0 1px;
+    -webkit-backdrop-filter:blur(10px) saturate(105%);backdrop-filter:blur(10px) saturate(105%)}
+  .gb-e8{left:17.5%;top:3.9%;width:35.5%;height:58.8%;
+    background:linear-gradient(264.94deg,rgba(255,255,255,.2) .23%,rgba(255,255,255,0) 103.85%);
+    filter:blur(2.6px);transform:rotate(45deg)}
+  .gb-e10{left:20.9%;top:11.6%;width:17.4%;height:32.4%;
+    background:linear-gradient(264.94deg,rgba(255,255,255,.15) .23%,rgba(255,255,255,0) 103.85%);
+    filter:blur(2.6px);transform:rotate(45deg)}
+  .gb-e9{left:21.2%;top:16.3%;width:9.4%;height:15.5%;
+    background:linear-gradient(267.98deg,rgba(255,255,255,.8) 19.49%,rgba(255,255,255,0) 160.74%);
+    filter:blur(1.4px);transform:rotate(45deg)}
+  .who{display:flex;align-items:center;gap:9px;height:44px;padding:4px 11px 4px 4px;border-radius:46px;
+    background:rgba(255,255,255,.22);font-size:10.5px;font-weight:500;color:var(--ink);
+    box-shadow:0 20px 28px rgba(0,0,0,.06),-3px -3px 12px rgba(255,255,255,.55) inset,
+      10px 10px 15px rgba(100,100,100,.25) inset}
+  .who .ava{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:600;
+    background:radial-gradient(circle at 32% 26%,#ffe2c4,#e8a06a 58%,#b5643c);color:#5a2c14}
+  .who small{display:block;font-size:8.5px;color:var(--ink-3);font-weight:400}
+
+  /* 主体 */
+  .body{display:grid;grid-template-columns:240px minmax(0,1fr);gap:16px;flex:1;min-height:0;margin-top:15px;min-width:0}
+  .side{display:flex;flex-direction:column;gap:13px;min-height:0;min-width:0}
+  .phead{display:flex;align-items:center;gap:8px;margin:0 0 9px;font-size:12px;font-weight:600}
+  .phead .count{margin-left:auto;font:9px/1 var(--mono);color:var(--ink-3)}
+  .row{display:flex;align-items:center;gap:9px;width:100%;height:40px;padding:0 8px;border:0;border-radius:14px;
+    background:none;font-size:12.5px;color:var(--ink);text-align:left}
+  .row:hover{background:rgba(255,255,255,.26)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ink-3);flex:none}
+  .dot.ok{background:#00a884}.dot.run{background:var(--warm);box-shadow:0 0 8px rgba(255,157,107,.8)}
+  .row .tag{margin-left:auto;height:22px;display:inline-flex;align-items:center;padding:0 8px;border-radius:46px;
+    font-size:10px;background:rgba(255,255,255,.34);color:var(--ink-2)}
+  .sess{display:flex;align-items:center;gap:9px;width:100%;padding:5px 6px;border:0;border-radius:14px;background:none;text-align:left}
+  .sess:hover{background:rgba(255,255,255,.26)}
+  .sess .thumb{width:40px;height:40px;border-radius:11px;flex:none;
+    background:radial-gradient(60% 40% at 30% 20%,#8fd3ff,transparent 70%),
+      linear-gradient(158deg,#24405c,#0b1220)}
+  .sess b{display:block;font-size:10.5px;font-weight:500;color:var(--ink)}
+  .sess i{display:block;margin-top:3px;font-size:8.5px;color:var(--ink-3);font-style:normal}
+  .main{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:13px;min-height:0;min-width:0}
+
+  /* 主视觉 */
+  .hero{position:relative;height:auto;min-height:240px;border-radius:30px;overflow:hidden;background:#0b0f18;isolation:isolate}
+  .hero .art{position:absolute;inset:0;
+    background:radial-gradient(16% 6% at 22% 18%,rgba(56,182,255,.5),transparent 70%),
+      radial-gradient(84% 18% at 74% 30%,rgba(255,140,80,.35),transparent 70%),
+      linear-gradient(158deg,#12233a,#0b1220 60%,#090d14)}
+  .hero .art::after{content:"";position:absolute;inset:0;
+    background:linear-gradient(90deg,rgba(6,9,14,.9) 0%,rgba(6,9,14,.55) 42%,transparent 72%)}
+  .hero .in{position:relative;inset:auto;display:flex;flex-direction:column;justify-content:center;gap:8px;
+    padding:26px 32px;max-width:620px;color:#fff}
+  .eyebrow{display:inline-flex;align-items:center;gap:6px;height:21px;padding:0 9px;border-radius:46px;
+    background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18);
+    font:8.5px/1 var(--font);letter-spacing:.06em;color:rgba(255,255,255,.86);width:max-content}
+  .eyebrow i{width:5px;height:5px;border-radius:50%;background:var(--warm);box-shadow:0 0 8px rgba(255,157,107,.9)}
+  /* 状态胶囊三态：进行中 / 待批准 / 已完成 */
+  .eyebrow b{font-weight:600}
+  .eyebrow.state-running i{background:#00a884;box-shadow:0 0 8px rgba(0,168,132,.9)}
+  .eyebrow.state-waiting{background:rgba(214,164,60,.24);box-shadow:inset 0 0 0 1px rgba(255,214,140,.35)}
+  .eyebrow.state-waiting i{background:#ffb64d;box-shadow:0 0 8px rgba(255,182,77,.9)}
+  .eyebrow.state-done i{background:#00a884;box-shadow:none;opacity:.7}
+  .hero-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .hero h1{margin:0;font-size:38px;line-height:1.06;letter-spacing:-.022em;font-weight:600}
+  .hero p{margin:0;max-width:520px;font-size:11.5px;line-height:1.62;color:rgba(255,255,255,.74)}
+  .meta{font:9.5px/1 var(--mono);letter-spacing:.06em;color:rgba(255,255,255,.45);display:flex;align-items:center;gap:8px}
+  .meta i{width:2px;height:2px;border-radius:50%;background:rgba(255,255,255,.35)}
+  .acts{display:flex;align-items:center;gap:8px;margin-top:5px}
+  /* 按钮 = moviesgo .btn（L170–L216）：44 / 0 20 / r51 / 400 13.5 /
+     白 10% + blur 14/110 + 三条阴影 + 1px 七段描边 + 38×29 左上高光 */
+  /* 磨砂胶囊（liquid-glass-ds.html L328–L349）：44 / 0 22 / r51 / 14px，
+     白 10% + blur 14/110 + 三条阴影 + 2px 七段描边 + 38×29 高光 */
+  .btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    height:44px;padding:0 22px;border:0;border-radius:51px;background:rgba(255,255,255,.1);
+    font:400 14px/1 var(--font);color:rgba(15,32,52,.92);white-space:nowrap;cursor:pointer;
+    box-shadow:
+      rgba(0,0,0,.06) 20px 20px 28px,
+      rgba(255,255,255,.55) -3px -3px 12px inset,
+      rgba(100,100,100,.25) 10px 10px 15px inset;
+    -webkit-backdrop-filter:blur(14px) saturate(110%);backdrop-filter:blur(14px) saturate(110%)}
+  .btn::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:2px;pointer-events:none;
+    background:linear-gradient(135deg,#fff 0%,rgba(150,150,150,.3) 11%,rgba(96,96,96,.1) 22%,
+      rgba(96,96,96,.1) 52%,rgba(96,96,96,.1) 77%,rgba(150,150,150,.3) 87%,#fff 100%);
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    mask-composite:exclude}
+  .btn .btn-hl{position:absolute;left:-3px;top:-3px;width:38px;height:29px;pointer-events:none;
+    fill:none;stroke:none}
+  .btn:hover{background:rgba(255,255,255,.18);color:rgba(15,32,52,.92)}
+  .btn:focus-visible{outline:rgba(190,240,255,.9) solid 2px;outline-offset:3px}
+  .btn:disabled{opacity:.4;cursor:default;-webkit-backdrop-filter:none;backdrop-filter:none}
+  .btn.sel,.btn.solid{background:rgba(255,255,255,.2);color:rgba(15,32,52,.92);
+    box-shadow:rgba(0,0,0,.06) 20px 20px 28px,rgba(255,255,255,.7) -3px -3px 12px inset,
+      rgba(100,100,100,.25) 10px 10px 15px inset,rgba(190,240,255,.16) 0 0 18px}
+  .btn.solid{background:rgba(255,255,255,.68)}
+  .btn.sel:hover{background:rgba(255,255,255,.26);color:rgba(15,32,52,.92)}
+  .btn.solid:hover{background:rgba(255,255,255,.78);color:rgba(15,32,52,.92)}
+  /* 暗底上的主按钮用 DS 的 .sel：白 20% + 白字 + 冷色外发光 */
+  .hero .btn.solid{background:rgba(255,255,255,.2);color:#fff}
+  .hero .btn.solid:hover{background:rgba(255,255,255,.26);color:#fff}
+  .btn.on-dark{background:rgba(255,255,255,.1);color:#fff}
+  .btn.on-dark:hover{background:rgba(255,255,255,.18);color:#fff}
+  .icon-dark{width:44px;height:44px;display:grid;place-items:center;color:#fff;background:none}
+
+  /* 对话 + 审批 */
+  .talk{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:auto}
+  .msg{display:grid;grid-template-columns:64px minmax(0,1fr);gap:14px;padding:8px 0;font-size:12.5px;line-height:1.62;color:var(--ink-2)}
+  .msg .who2{font:600 10px/1.4 var(--font);color:var(--ink-3);letter-spacing:.08em;text-transform:uppercase;padding-top:2px}
+  .msg p{margin:0;max-width:70ch}
+  .msg.user p{color:var(--ink)}
+  .msg pre{margin:8px 0 0;padding:12px 14px;border-radius:14px;background:rgba(9,13,20,.9);color:#dbe6f2;
+    font:11px/1.7 var(--mono);overflow:auto}
+  /* 审批卡 = 25 面板：白 4% + blur 18/125 + 两条内阴影 + 2px 亮边（L1063–L1071 / L131）。
+     没有背衬：玻璃直接压在窗口上，文字随场景用深色。 */
+  .approval{position:relative;isolation:isolate;margin-top:10px;padding:6px;border-radius:26px;
+    background:none;color:var(--ink)}
+  .approval::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;
+    background:rgba(255,255,255,.04);
+    -webkit-backdrop-filter:blur(18px) saturate(125%);backdrop-filter:blur(18px) saturate(125%);
+    box-shadow:inset -2px -2px 10px rgba(255,255,255,.7),inset 8px 8px 15px rgba(100,100,100,.2)}
+  /* 不画 2px 亮边：边缘只由内阴影的明暗交代 */
+  .approval::after{content:none}
+  .approval .ahead{font:9px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;
+    color:rgba(13,27,42,.45);padding:6px 12px 0}
+  .approval code{display:block;margin:8px 6px 10px;padding:10px 12px;border-radius:20px;
+    background:rgba(255,255,255,.30);border:0;
+    font:11px/1.5 var(--mono);color:var(--ink)}
+  .approval .arow{display:flex;justify-content:flex-end;gap:8px;padding:8px 6px 6px;
+    border-top:1px solid rgba(13,27,42,.10)}
+  .approval .btn{font-size:14px}
+  .approval .btn.solid{background:rgba(255,255,255,.72)}
+
+  /* 输入区 */
+  .composer{display:flex;align-items:center;gap:10px;height:64px;padding:0 12px;border-radius:46px;flex:none}
+  .composer .ballbtn{width:42px;height:42px;flex:none;color:var(--ink)}
+  .composer .field2{flex:1;min-width:0;height:42px;display:flex;align-items:center;padding:0 14px;border-radius:46px;
+    background:rgba(255,255,255,.12);color:var(--ink-3);font-size:12.5px}
+  .composer .send{color:#0f2034}
+
+  /* 手机端侧边栏：滑出抽屉（≤980 显示） */
+  .drawer-toggle{display:none}
+  .mmask{position:fixed;inset:0;z-index:58;border:0;padding:0;
+    background:rgba(8,12,20,.5);opacity:0;pointer-events:none;
+    -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);
+    transition:opacity .28s var(--ease)}
+  .mmask.show{opacity:1;pointer-events:auto}
+  .mdrawer{position:fixed;left:0;top:0;bottom:0;z-index:59;width:min(88vw,360px);
+    display:flex;flex-direction:column;padding:14px;border-radius:0 26px 26px 0;
+    background:rgba(255,255,255,.14);
+    -webkit-backdrop-filter:blur(18px) saturate(125%);backdrop-filter:blur(18px) saturate(125%);
+    box-shadow:inset -2px -2px 10px rgba(255,255,255,.7),inset 8px 8px 15px rgba(100,100,100,.2),
+      0 26px 60px -34px rgba(0,0,0,.5);
+    transform:translateX(-104%);transition:transform .34s var(--ease);overflow:hidden}
+  .mdrawer.open{transform:none}
+  .mhead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:2px 2px 10px;flex:none}
+  .mhead h2{margin:0;font-size:17px;font-weight:600;letter-spacing:-.01em}
+  .mhead p{margin:3px 0 0;font-size:9.5px;color:var(--ink-3)}
+  .msearch{height:40px;margin-bottom:10px;flex:none}
+  .mscroll{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px;padding-right:2px}
+  .mnote{margin:0;font-size:11px;line-height:1.6;color:var(--ink-2)}
+  .mskin{display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 6px;
+    font:inherit;font-size:11.5px;color:var(--ink-2);border:0;background:none;width:100%;cursor:pointer}
+  .mskin-v{height:26px;display:inline-flex;align-items:center;padding:0 10px;border-radius:46px;
+    background:rgba(255,255,255,.34);font-size:10.5px;color:var(--ink)}
+  .mfoot{display:flex;gap:8px;padding-top:10px;flex:none}
+  .mfoot .btn{flex:1;padding:0 12px}
+  .mhead-actions{display:flex;gap:8px}
+
+  /* 项目树（两级：项目 → 会话，用 details 折叠） */
+  .proj summary{display:flex;align-items:center;gap:8px;height:40px;padding:0 8px;border-radius:14px;
+    list-style:none;cursor:pointer;font-size:12.5px;color:var(--ink)}
+  .proj summary::-webkit-details-marker{display:none}
+  .proj summary:hover{background:rgba(255,255,255,.26)}
+  .proj .chev{width:14px;height:14px;flex:none;color:var(--ink-3);transition:transform .2s var(--ease)}
+  .proj[open] .chev{transform:rotate(90deg)}
+  .proj .pname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .proj .sess{padding-left:26px}
+  .proj .sess b{font-size:11px}
+
+  /* 通知开关 */
+  .nrow{display:flex;align-items:center;gap:12px}
+  .nrow .mnote{flex:1}
+  /* 开关（moviesgo L436–L462）：轨道 64×40 / r20；球 34、行程 24 */
+  .switch{position:relative;width:64px;height:40px;flex:none;padding:0;border:0;border-radius:20px;
+    cursor:pointer;touch-action:none;background:rgba(255,255,255,.1);
+    -webkit-backdrop-filter:blur(14px) saturate(110%);backdrop-filter:blur(14px) saturate(110%);
+    box-shadow:
+      rgba(0,0,0,.06) 20px 20px 28px,
+      rgba(255,255,255,.55) -3px -3px 12px inset,
+      rgba(100,100,100,.25) 10px 10px 15px inset;
+    transition:background .32s var(--ease),box-shadow .32s var(--ease)}
+  .switch[aria-checked="true"]{
+    background:linear-gradient(rgba(255,255,255,.22),rgba(10,255,255,.26)),rgba(255,255,255,.1);
+    box-shadow:
+      rgba(0,0,0,.06) 20px 20px 28px,
+      rgba(255,255,255,.55) -3px -3px 12px inset,
+      rgba(100,100,100,.25) 10px 10px 15px inset,
+      0 0 16px rgba(90,200,255,.2)}
+  .switch .knob{position:absolute;left:3px;top:3px;width:34px;height:34px;border-radius:50%;
+    background:none;box-shadow:none;transform-origin:50% 60%;will-change:transform;
+    transition:transform .32s var(--ease),background .18s}
+  .switch[aria-checked="true"] .knob{transform:translateX(24px)}
+  .switch .knob .ball{border-radius:50%}
+
+  /* toast */
+  /* 提示条：moviesgo .toast（L1026–L1047）——磨砂胶囊，不是面板 */
+  .toast{position:fixed;left:50%;bottom:26px;z-index:70;transform:translate(-50%,12px);
+    padding:10px 16px;border-radius:46px;display:flex;align-items:center;gap:8px;
+    font-size:12px;color:var(--ink);white-space:nowrap;background:rgba(255,255,255,.1);
+    -webkit-backdrop-filter:blur(14px) saturate(110%);backdrop-filter:blur(14px) saturate(110%);
+    box-shadow:rgba(0,0,0,.06) 20px 20px 28px,rgba(255,255,255,.55) -3px -3px 12px inset,
+      rgba(100,100,100,.25) 10px 10px 15px inset;
+    opacity:0;pointer-events:none;transition:opacity .24s var(--ease),transform .24s var(--ease)}
+  .toast::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+    background:linear-gradient(135deg,#fff 0%,rgba(150,150,150,.3) 11%,rgba(96,96,96,.1) 22%,
+      rgba(96,96,96,.1) 52%,rgba(96,96,96,.1) 77%,rgba(150,150,150,.3) 87%,#fff 100%);
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    mask-composite:exclude}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+
+  /* 液态 hero：Sylva 暗玻璃底座 + WebGL2 五阶段画布（画布在内容之上、screen 加法光） */
+  @property --hero-angle { syntax: "<angle>"; inherits: false; initial-value: 140deg; }
+  @keyframes hero-flow { to { --hero-angle: 500deg; } }
+  .hero{position:relative;isolation:isolate;border:0;border-radius:40px;
+    --raw-accent-a:#d19366;--raw-accent-b:#f3d286;--raw-accent-c:#259eb6;
+    --hero-angle:217deg;--mx:50%;--my:50%;
+    background:linear-gradient(180deg,rgba(255,255,255,.085),transparent 42%),
+      color-mix(in srgb,#211d18 100%,transparent);
+    box-shadow:0 10px 24px rgba(0,0,0,.48),0 28px 70px rgba(0,0,0,.34),
+      inset 0 1px rgba(255,255,255,.13),inset 0 -1px rgba(255,255,255,.035)}
+  /* 光谱边缘：参考页 .liquid-surface::before 的 conic 环（L442–L465）；borderPx 0、glow 0 → 1px / .34 */
+  .hero::before{content:"";position:absolute;inset:0;z-index:-1;
+    padding:1px;border-radius:inherit;pointer-events:none;
+    opacity:.34;
+    background:conic-gradient(from var(--hero-angle) at var(--mx) var(--my),
+      transparent 0 12%,var(--raw-accent-a) 20%,color-mix(in srgb,var(--raw-accent-c) 42%,#fff) 31%,
+      var(--raw-accent-b) 42%,var(--raw-accent-c) 50%,transparent 61% 79%,
+      var(--raw-accent-a) 91%,transparent 100%);
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    mask-composite:exclude;filter:saturate(1.2);
+    animation:hero-flow 9s linear infinite}
+  @media (prefers-reduced-motion: reduce){ .hero::before{animation:none} }
+  .hero > .component-content{position:relative;z-index:2}
+  .hero canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;mix-blend-mode:screen}
+
+  /* 会话工具条：模型切换 + 自动放行（对应原应用 session-actions） */
+  /* 吸顶长条：和 hero 同一个 veil 容器，只是压成一行 */
+  .dock{position:fixed;left:10px;right:10px;top:10px;z-index:60;height:58px;
+    display:flex;align-items:center;padding:0 10px;border-radius:26px;border:0;isolation:isolate;
+    background:linear-gradient(180deg,rgba(255,255,255,.085),transparent 42%),
+      color-mix(in srgb,#211d18 100%,transparent);
+    box-shadow:0 10px 24px rgba(0,0,0,.4),0 28px 70px rgba(0,0,0,.3),
+      inset 0 1px rgba(255,255,255,.13),inset 0 -1px rgba(255,255,255,.035)}
+  .dock[hidden]{display:none!important}
+  .dock > .component-content{position:relative;z-index:2;display:flex;align-items:center;gap:5px;width:100%;min-width:0;padding-left:44px;overflow-x:auto;scrollbar-width:none}
+  .dock > .component-content::-webkit-scrollbar{display:none}
+  .dock .d-status{display:flex;align-items:center;gap:5px;font-size:10px;color:#f7f9f4;white-space:nowrap;margin-right:2px}
+  .dock .d-btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;
+    height:36px;padding:0 16px;border:0;border-radius:51px;background:rgba(255,255,255,.1);
+    color:#f7f9f4;font:400 12.5px/1 var(--font);white-space:nowrap;cursor:pointer;
+    -webkit-backdrop-filter:blur(14px) saturate(110%);backdrop-filter:blur(14px) saturate(110%);
+    box-shadow:rgba(0,0,0,.06) 20px 20px 28px,rgba(255,255,255,.55) -3px -3px 12px inset,
+      rgba(100,100,100,.25) 10px 10px 15px inset}
+  .dock .d-btn::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:2px;pointer-events:none;
+    background:linear-gradient(135deg,#fff 0%,rgba(150,150,150,.3) 11%,rgba(96,96,96,.1) 22%,
+      rgba(96,96,96,.1) 52%,rgba(96,96,96,.1) 77%,rgba(150,150,150,.3) 87%,#fff 100%);
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    mask-composite:exclude}
+  .dock .d-btn.solid{background:rgba(255,255,255,.86);color:#211d18}
+  .dock canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;mix-blend-mode:screen}
+  .dock-drawer{position:fixed;left:18px;top:20px;z-index:61;width:38px;height:38px}
+  .dock-drawer[hidden]{display:none!important}
+  .dock > .component-content{padding-left:46px}
+  @media (min-width: 981px){ .dock{display:none!important} }
+
+  .session-tools{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:0 2px;min-height:44px}
+  .tool-group{position:relative;display:flex;align-items:center;gap:8px}
+  .tool-label{font-size:10px;color:var(--ink-3)}
+  /* 三个控件都用 moviesgo .btn（44 / 0 20 / r51 / 10% 白 + 14/110 模糊 + 三条阴影 + 1px 七段描边） */
+  .session-tools .btn .chev{width:12px;height:12px;color:var(--ink-3)}
+  .tool-panel{position:absolute;left:0;top:calc(100% + 8px);z-index:30;min-width:210px;padding:6px;
+    border-radius:26px;background:rgba(255,255,255,.04);
+    -webkit-backdrop-filter:blur(18px) saturate(125%);backdrop-filter:blur(18px) saturate(125%);
+    box-shadow:inset -2px -2px 10px rgba(255,255,255,.7),inset 8px 8px 15px rgba(100,100,100,.2),
+      0 24px 48px rgba(20,16,12,.12)}
+  .tool-opt{display:flex;align-items:center;gap:8px;width:100%;height:40px;padding:0 12px;border:0;
+    border-radius:20px;background:none;font:400 12px/1 var(--font);color:var(--ink);text-align:left;cursor:pointer}
+  .tool-opt:hover{background:rgba(255,255,255,.3)}
+  .tool-opt[aria-selected="true"]{background:rgba(255,255,255,.45);font-weight:600}
+  .tool-note{margin:2px 4px 8px;font-size:10.5px;line-height:1.5;color:var(--ink-2)}
+  .seg{display:flex;gap:3px;padding:3px;border-radius:46px;background:rgba(255,255,255,.3);margin-bottom:8px}
+  .seg button{flex:1;height:26px;border:0;border-radius:46px;background:none;
+    font:400 10.5px/1 var(--font);color:var(--ink);cursor:pointer}
+  .seg button[aria-checked="true"]{background:rgba(255,255,255,.75);box-shadow:0 2px 6px rgba(0,0,0,.08)}
+  .tool-pill{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border:0;border-radius:46px;
+    background:rgba(0,168,132,.14);font:400 10.5px/1 var(--font);color:#0a6b56;cursor:pointer}
+
+  @media (max-width: 980px){
+    .bar{gap:10px;height:44px}
+    .drawer-toggle{display:grid;width:44px;height:44px;flex:none}
+    .machine{display:none}
+    .status{height:28px;padding:0 10px;font-size:10.5px}
+    .body{grid-template-columns:1fr;margin-top:10px}
+    .side{display:none}
+    .app{height:auto;min-height:100dvh;border-radius:30px;padding:14px}
+    .stage{padding:10px}
+    .hero{height:auto;min-height:0}
+    .hero h1{font-size:26px}
+    .hero .in{padding:18px}
+    /* 手机端取消对话的外层面板：窗口本身就是容器，减少一层嵌套 */
+    .talk{
+      padding:4px 2px 0;
+      background:none;
+      box-shadow:none;
+      border-radius:0;
+      overflow:visible;
+    }
+    /* 手机端改成整页滚动：hero 会滚出视口，吸顶长条才会出现 */
+    .main{grid-template-rows:auto auto auto auto}
+    .composer{position:relative;bottom:auto}
+  }
+
+/* 连接与设备弹层：补上设计稿没有、但应用必须保留的功能 */
+.conn-mask { position: fixed; inset: 0; z-index: 80; background: rgba(8, 12, 20, .5);
+  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+.conn-mask[hidden] { display: none; }
+.conn-sheet { position: fixed; z-index: 81; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(560px, calc(100vw - 20px)); max-height: min(82vh, 760px); display: flex; flex-direction: column;
+  border-radius: 26px; background: rgba(255, 255, 255, .72);
+  -webkit-backdrop-filter: blur(18px) saturate(125%); backdrop-filter: blur(18px) saturate(125%);
+  box-shadow: 0 40px 80px -30px rgba(20, 16, 12, .5), inset 0 0 0 1px rgba(255, 255, 255, .5); overflow: hidden; }
+.conn-sheet[hidden] { display: none; }
+.conn-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 16px 16px 10px; }
+.conn-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.conn-head p { margin: 3px 0 0; font-size: 10px; color: var(--ink-3); }
+.conn-body { overflow: auto; padding: 0 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+.conn-note { margin: 0; font-size: 11px; line-height: 1.6; color: var(--ink-2); }
+.conn-url { display: block; margin: 8px 0 0; padding: 10px 12px; border-radius: 14px;
+  background: rgba(255, 255, 255, .45); font: 10.5px/1.5 var(--mono); overflow: auto; }
+.conn-row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.conn-item { display: flex; align-items: center; gap: 8px; height: 38px; font-size: 11.5px; }
+.conn-item small { margin-left: auto; color: var(--ink-3); font-size: 10px; }
+.conn-link { border: 0; background: none; color: #2d82f5; font: 400 11px/1 var(--font); cursor: pointer; }
+.machine { cursor: pointer; }
+
+</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+  <defs>
+    <filter id="capBlur" x="0" y="0" width="51.9915" height="38.2971" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+      <feGaussianBlur stdDeviation="4" result="effect1_foregroundBlur"/>
+    </filter>
+    <linearGradient id="capP0" x1="22.1218" y1="18.9838" x2="11.4235" y2="8.73271" gradientUnits="userSpaceOnUse">
+      <stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="capP1" x1="38.3585" y1="9.72051" x2="11.3585" y2="35.2205" gradientUnits="userSpaceOnUse">
+      <stop/><stop offset="0.269231" stop-color="white"/><stop offset="0.509615" stop-color="white"/>
+      <stop offset="0.740385" stop-color="white"/><stop offset="1"/>
+    </linearGradient>
+    <path id="capShape" d="M21.8585 16.7205C17.3585 19.7205 10.3375 32.0624 8.3585 30.0834C6.37949 28.1044 13.0908 15.6616 16.3585 12.3939C19.6262 9.12614 41.8795 6.74151 43.8585 8.72052C45.8375 10.6995 25.1262 13.4528 21.8585 16.7205Z"/>
+    <g id="capHl" filter="url(#capBlur)">
+      <use href="#capShape" fill="url(#capP0)" fill-opacity="0.6"/>
+      <use href="#capShape" fill="url(#capP1)" fill-opacity="0.2"/>
+    </g>
+  </defs>
+</svg>
+<div class="scene" aria-hidden="true">
+  <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
+  <div class="room r1"></div><div class="room r2"></div><div class="room r3"></div><div class="room r4"></div><div class="room r5"></div>
+  <div class="sheen"></div><div class="veil"></div><div class="grain"></div>
+</div>
+
+<div class="stage">
+  <main class="app glass lift">
+    <header class="bar">
+      <button class="drawer-toggle ballbtn" id="drawer-toggle" aria-label="侧边栏" aria-expanded="false">
+        <span class="ball" aria-hidden="true"><span class="gb-body"></span><span class="gb-e8"></span><span class="gb-e10"></span><span class="gb-e9"></span></span>
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <a class="brand" href="#" aria-label="AgentBridge 首页">
+        <span class="brand-mark"><span class="ball" aria-hidden="true"><span class="gb-body"></span><span class="gb-e8"></span><span class="gb-e10"></span><span class="gb-e9"></span></span><span class="brand-ab">AB</span></span>
+        <span class="brand-text">AgentBridge</span>
+      </a>
+      <div class="status"><i class="dot ok"></i>实时同步</div>
+      <div class="machine">我的开发机</div>
+    </header>
+
+    <div class="body">
+      <aside class="side">
+        <section class="panel">
+          <div class="phead">Agent <span class="count">3</span></div>
+          <button class="row"><span class="dot run"></span>DeepSeek Harness<span class="tag">运行中</span></button>
+          <button class="row"><span class="dot ok"></span>Claude Code<span class="tag">就绪</span></button>
+          <button class="row"><span class="dot"></span>Codex<span class="tag">空闲</span></button>
+        </section>
+        <section class="panel">
+          <div class="phead">项目 <span class="count">3</span></div>
+          <details class="proj" open>
+            <summary><svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg><span class="pname">DeepSeek Harness Desktop</span><span class="tag">可新建</span><span class="count">2</span></summary>
+            <button class="sess"><span class="dot ok"></span><span><b>手机远程操控agent</b><i>2 分钟前 · 第 3 轮</i></span></button>
+            <button class="sess"><span class="dot"></span><span><b>二维码地址修复</b><i>昨天 18:20</i></span></button>
+          </details>
+          <details class="proj">
+            <summary><svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg><span class="pname">Claude Code</span><span class="tag">可新建</span><span class="count">1</span></summary>
+            <button class="sess"><span class="dot"></span><span><b>移动端验证脚本</b><i>12/02</i></span></button>
+          </details>
+          <details class="proj">
+            <summary><svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg><span class="pname">Codex</span><span class="tag">未安装</span><span class="count">0</span></summary>
+          </details>
+        </section>
+      </aside>
+
+      <section class="main">
+        <article class="hero liquid-surface" id="hero">
+          <div class="component-content in">
+            <span class="eyebrow state-waiting" id="hero-state"><i></i>待批准 <b id="hero-pending">2</b> · 第 3 轮</span>
+            <h1>手机远程操控agent</h1>
+            <p class="hero-desc">代理正在修复二维码地址选择逻辑，已停在一条命令前等你确认，确认后会继续跑移动端验证。</p>
+            <div class="meta"><span>上下文占用 42%</span><i></i><span>12:48</span></div>
+            <div class="acts">
+              <button class="btn solid" id="hero-primary"><svg class="btn-hl" viewBox="0 0 52 39" aria-hidden="true"><use href="#capHl"/></svg>去处理</button>
+              <button class="btn on-dark"><svg class="btn-hl" viewBox="0 0 52 39" aria-hidden="true"><use href="#capHl"/></svg>停止本轮</button>
+              <button class="icon-dark ballbtn" aria-label="更多"><span class="ball" aria-hidden="true"><span class="gb-body"></span><span class="gb-e8"></span><span class="gb-e10"></span><span class="gb-e9"></span></span><span class="more-dots">···</span></button>
+            </div>
+          </div>
+        </article>
+
+        <div class="session-tools">
+          <div class="tool-group">
+            <span class="tool-label">会话模型</span>
+            <button class="btn" id="model-trigger" aria-haspopup="listbox" aria-expanded="false">
+              <span id="model-value">deepseek-v4</span>
+              <svg class="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="tool-panel" id="model-panel" role="listbox" aria-label="模型列表" hidden>
+              <button class="tool-opt" role="option" aria-selected="true">deepseek-v4</button>
+              <button class="tool-opt" role="option" aria-selected="false">deepseek-r1</button>
+              <button class="tool-opt" role="option" aria-selected="false">gpt-5</button>
+            </div>
+            <button class="btn" id="apply-model">切换模型</button>
+          </div>
+          <div class="tool-group">
+            <button class="btn" id="auto-trigger" aria-expanded="false">
+              <i class="dot ok"></i>自动放行
+            </button>
+            <div class="tool-panel" id="auto-panel" hidden>
+              <p class="tool-note">在限定时间内自动批准这个会话的工具调用，省掉一次次确认。</p>
+              <div class="seg" role="radiogroup" aria-label="放行时长">
+                <button role="radio" aria-checked="false" data-min="5">5 分钟</button>
+                <button role="radio" aria-checked="true" data-min="10">10 分钟</button>
+                <button role="radio" aria-checked="false" data-min="30">30 分钟</button>
+              </div>
+              <button class="btn solid" id="auto-arm" style="height:34px;padding:0 16px;font-size:12px">开始放行</button>
+            </div>
+            <button class="tool-pill" id="auto-pill" hidden></button>
+          </div>
+        </div>
+
+        <section class="talk panel" aria-label="对话">
+          <div class="phead">对话 <span class="count">18</span></div>
+          <div class="msg user"><span class="who2">你</span><p>扫码后显示的是 169.254 开头的地址，手机打不开。</p></div>
+          <div class="msg agent"><span class="who2">Agent</span>
+            <div><p>这是链路本地地址：网卡没拿到 DHCP 时才会出现。旧代码按系统返回顺序取了第一个，正好取到 Tailscale 的虚拟网卡。</p>
+            <pre>if (a === 169 &amp;&amp; b === 254) return 0; // 链路本地，排除
+if (a === 192 &amp;&amp; b === 168) return 100;</pre></div>
+          </div>
+          <div class="msg user"><span class="who2">你</span><p>那 Tailscale 的地址为什么会排到前面？它明明是虚拟网卡。</p></div>
+          <div class="msg agent"><span class="who2">Agent</span>
+            <div><p>旧代码只做了“能连上”的过滤，没有区分物理网卡和虚拟网卡。系统枚举网卡时 Tailscale 排在前面，所以第一个可用地址就落到了 169.254 网段。</p>
+            <p>修法是先按网卡类型排序：物理以太网 / Wi-Fi 优先，虚拟网卡最后；再在同类里按是否拿到 DHCP 租约排序。</p>
+            <pre>const order = { ethernet: 0, wifi: 0, tailscale: 2, docker: 3 };
+adapters.sort((a, b) =&gt; (order[a.kind] ?? 1) - (order[b.kind] ?? 1));</pre></div>
+          </div>
+          <div class="msg user"><span class="who2">你</span><p>修好之后二维码要重新生成吗？</p></div>
+          <div class="msg agent"><span class="who2">Agent</span>
+            <div><p>要。二维码里写的是地址，地址变了二维码就失效。刷新后会生成一个新的 5 分钟有效的码，旧码同时作废。手机重新扫一次即可，不需要重新配对。</p></div>
+          </div>
+          <div class="msg user"><span class="who2">你</span><p>顺便把日志里那些旧地址也清掉，别每次都翻半天。</p></div>
+          <div class="msg agent"><span class="who2">Agent</span>
+            <div><p>已经加了一条过滤：日志渲染时把链路本地地址折成一行摘要，保留可展开的原文。现在运行验证：</p>
+            <pre>✓ 320×780  no horizontal overflow
+✓ 390×844  no horizontal overflow
+✓ 1440×900 pairing url uses 192.168.0.2</pre></div>
+          </div>
+          <div class="msg user"><span class="who2">你</span><p>最后再确认一下手机端能直接打开。</p></div>
+          <div class="msg agent"><span class="who2">Agent</span>
+            <div><p>可以，局域网内直接访问下面的地址；如果手机不在同一 Wi-Fi，就用 Cloudflare 那条隧道地址。</p>
+            <pre>http://192.168.0.2:8787/pair?code=7f3c…</pre></div>
+          </div>
+          <div class="approval">
+            <div class="ahead">需要批准 · shell</div>
+            <code>npm run verify:mobile -- --viewport 390x844</code>
+            <div class="arow">
+              <button class="btn"><svg class="btn-hl" viewBox="0 0 52 39" aria-hidden="true"><use href="#capHl"/></svg>拒绝</button>
+              <button class="btn solid"><svg class="btn-hl" viewBox="0 0 52 39" aria-hidden="true"><use href="#capHl"/></svg>允许一次</button>
+            </div>
+          </div>
+        </section>
+
+        <footer class="composer frost">
+          <button class="ballbtn" aria-label="附件"><span class="ball" aria-hidden="true"><span class="gb-body"></span><span class="gb-e8"></span><span class="gb-e10"></span><span class="gb-e9"></span></span><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></svg></button>
+          <button class="ballbtn" aria-label="语音"><span class="ball" aria-hidden="true"><span class="gb-body"></span><span class="gb-e8"></span><span class="gb-e10"></span><span class="gb-e9"></span></span><svg viewBox="0 0 24 24"><path d="M8 11V7a2 2 0 1 1 4 0v4-2a2 2 0 1 1 4 0v3-1a2 2 0 1 1 4 0v4c0 4-3 7-7 7h-1c-2 0-3-1-4-2l-4-5a2 2 0 0 1 3-3l1 1"/></svg></button>
+          <div class="field2">继续修复，然后跑一遍移动端验证…</div>
+          <button class="ballbtn send" aria-label="发送"><span class="ball" aria-hidden="true"><span class="gb-body"></span><span class="gb-e8"></span><span class="gb-e10"></span><span class="gb-e9"></span></span><svg viewBox="0 0 24 24"><path d="m4 4 17 8-17 8 3-8-3-8Zm3 8h14"/></svg></button>
+        </footer>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="conn-mask" id="conn-mask" hidden></div>
+<section class="conn-sheet" id="conn-sheet" hidden aria-label="连接与设备">
+  <header class="conn-head">
+    <div><h2>连接与设备</h2><p>配对、设备授权、通知与本机服务</p></div>
+    <button class="iconbtn ballbtn" id="conn-close" aria-label="关闭">
+      <span class="ball" aria-hidden="true"><span class="gb-body"></span><span class="gb-e8"></span><span class="gb-e10"></span><span class="gb-e9"></span></span>
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </header>
+  <div class="conn-body">
+    <section class="panel conn-block">
+      <div class="phead">配对这台电脑 <span class="count">5 分钟内有效</span></div>
+      <p class="conn-note">用微信扫一扫，只生效一次；Agent 与凭据留在这台电脑。</p>
+      <code class="conn-url">http://192.168.0.2:8787/pair?code=7f3c…</code>
+      <div class="conn-row"><button class="btn">刷新二维码</button></div>
+    </section>
+    <section class="panel conn-block">
+      <div class="phead">已配对设备 <span class="count">2</span></div>
+      <div class="conn-item"><span>Desktop browser</span><small>2026/12/7 到期</small><button class="conn-link">撤销</button></div>
+      <div class="conn-item"><span>微信手机</span><small>2026/12/7 到期</small><button class="conn-link">撤销</button></div>
+    </section>
+    <section class="panel conn-block">
+      <div class="phead">桌面端集成 <span class="tag">已连接</span></div>
+      <p class="conn-note">版本 v6，插件与手机端保持同一会话。</p>
+    </section>
+    <section class="panel conn-block">
+      <div class="phead">手机通知 <span class="tag">已开启</span></div>
+      <p class="conn-note">pushplus：需要批准、等待回答或回合结束时推送。</p>
+      <div class="conn-row"><button class="btn">发送测试</button></div>
+    </section>
+    <section class="panel conn-block">
+      <div class="phead">关闭本机 Bridge</div>
+      <p class="conn-note">只关闭 Node 服务，不影响 Cloudflare 或 ZeroTier；有任务运行时会被阻止。</p>
+      <div class="conn-row"><button class="btn" style="background:rgba(224,86,102,.16);color:#e05666">安全停止</button></div>
+    </section>
+    <section class="panel conn-block">
+      <div class="phead">下次从这里继续</div>
+      <p class="conn-note">在微信右上角收藏本页，重开自动回到最近使用的对话。</p>
+      <code class="conn-url">https://inpute-sega-motorcycles-councils.trycloudflare.com/</code>
+      <div class="conn-row"><button class="btn">复制入口</button><button class="btn">详情</button></div>
+    </section>
+  </div>
+</section>
+
+<button class="mmask" id="mmask" aria-label="关闭侧边栏"></button>
+
+<div class="dock liquid-surface" id="dock" hidden>
+  <div class="component-content">
+    <span class="d-status"><i class="dot ok"></i>进行中</span>
+    <button class="d-btn" id="dock-model">deepseek-v4</button>
+    <button class="d-btn" id="dock-apply">切换模型</button>
+    <button class="d-btn" id="dock-auto"><i class="dot ok"></i><span id="dock-auto-label">自动放行</span></button>
+    <button class="d-btn solid" id="dock-stop">停止</button>
+  </div>
+</div>
+<button class="dock-drawer iconbtn ballbtn" id="dock-drawer" aria-label="打开侧边栏" hidden>
+  <span class="ball" aria-hidden="true"><span class="gb-body"></span><span class="gb-e8"></span><span class="gb-e10"></span><span class="gb-e9"></span></span>
+  <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+</button>
+<aside class="mdrawer" id="mdrawer" aria-label="侧边栏">
+  <header class="mhead">
+    <div>
+      <h2>手机远程操控agent</h2>
+      <p>deepseek-harness-desktop · demo</p>
+    </div>
+    <div class="mhead-actions">
+      <button class="iconbtn ballbtn" id="drawer-new" aria-label="新建会话">
+        <span class="ball" aria-hidden="true"><span class="gb-body"></span><span class="gb-e8"></span><span class="gb-e10"></span><span class="gb-e9"></span></span>
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="iconbtn ballbtn" id="drawer-close" aria-label="关闭">
+        <span class="ball" aria-hidden="true"><span class="gb-body"></span><span class="gb-e8"></span><span class="gb-e10"></span><span class="gb-e9"></span></span>
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+  </header>
+  <div class="search frost msearch">
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+    搜索会话 / 项目 / Agent
+  </div>
+  <div class="mscroll">
+    <section class="panel">
+      <div class="phead">Agent <span class="count">3</span></div>
+      <button class="row"><span class="dot run"></span>DeepSeek Harness<span class="tag">运行中</span></button>
+      <button class="row"><span class="dot ok"></span>Claude Code<span class="tag">就绪</span></button>
+      <button class="row"><span class="dot"></span>Codex<span class="tag">空闲</span></button>
+    </section>
+    <section class="panel">
+      <div class="phead">项目 <span class="count">3</span></div>
+      <details class="proj" open>
+        <summary><svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg><span class="pname">DeepSeek Harness Desktop</span><span class="tag">可新建</span><span class="count">2</span></summary>
+        <button class="sess"><span class="dot ok"></span><span><b>手机远程操控agent</b><i>2 分钟前 · 第 3 轮</i></span></button>
+        <button class="sess"><span class="dot"></span><span><b>二维码地址修复</b><i>昨天 18:20</i></span></button>
+      </details>
+      <details class="proj">
+        <summary><svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg><span class="pname">Claude Code</span><span class="tag">可新建</span><span class="count">1</span></summary>
+        <button class="sess"><span class="dot"></span><span><b>移动端验证脚本</b><i>12/02</i></span></button>
+      </details>
+      <details class="proj">
+        <summary><svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg><span class="pname">Codex</span><span class="tag">未安装</span><span class="count">0</span></summary>
+      </details>
+    </section>
+    <section class="panel">
+      <div class="phead">手机通知 <span class="count" id="notify-state">未配置</span></div>
+      <div class="nrow">
+        <p class="mnote" id="notify-text">在 .agentbridge/notify.json 里填写 webhook 后，Agent 需要批准或跑完时会推送到你的聊天工具。</p>
+        <button class="switch" id="notify-switch" role="switch" aria-checked="false" aria-label="手机通知">
+          <span class="knob"><span class="ball" aria-hidden="true"><span class="gb-body"></span><span class="gb-e8"></span><span class="gb-e10"></span><span class="gb-e9"></span></span></span>
+        </button>
+      </div>
+    </section>
+    <button class="mskin" id="skin-toggle"><span>外观</span><span class="mskin-v" id="skin-value">液态玻璃</span></button>
+  </div>
+  <footer class="mfoot">
+    <button class="btn">刷新状态</button>
+    <button class="btn">同步历史</button>
+  </footer>
+</aside>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+  (() => {
+    const toggle = document.getElementById("drawer-toggle");
+    const drawer = document.getElementById("mdrawer");
+    const mask = document.getElementById("mmask");
+    const close = document.getElementById("drawer-close");
+    const set = (open) => {
+      drawer.classList.toggle("open", open);
+      mask.classList.toggle("show", open);
+      toggle.setAttribute("aria-expanded", String(open));
+    };
+    toggle.addEventListener("click", () => set(true));
+    close.addEventListener("click", () => set(false));
+    mask.addEventListener("click", () => set(false));
+
+    const toastEl = document.getElementById("toast");
+    let timer = 0;
+    const toast = (message) => {
+      toastEl.textContent = message;
+      toastEl.classList.add("show");
+      clearTimeout(timer);
+      timer = setTimeout(() => toastEl.classList.remove("show"), 1800);
+    };
+
+    document.getElementById("drawer-new").addEventListener("click", () => toast("新建会话"));
+    document.getElementById("skin-toggle").addEventListener("click", () => {
+      const value = document.getElementById("skin-value");
+      const next = value.textContent.trim() === "液态玻璃" ? "磨砂玻璃" : "液态玻璃";
+      value.textContent = next;
+      toast(`外观：${next}`);
+    });
+
+    const notifySwitch = document.getElementById("notify-switch");
+    notifySwitch.addEventListener("click", () => {
+      const on = notifySwitch.getAttribute("aria-checked") !== "true";
+      notifySwitch.setAttribute("aria-checked", String(on));
+      document.getElementById("notify-state").textContent = on ? "已开启" : "未配置";
+      document.getElementById("notify-text").textContent = on
+        ? "批准与完成会推送到本机 webhook；在 .agentbridge/notify.json 里可以修改地址。"
+        : "在 .agentbridge/notify.json 里填写 webhook 后，Agent 需要批准或跑完时会推送到你的聊天工具。";
+      toast(on ? "手机通知已开启" : "手机通知已关闭");
+    });
+
+    document.querySelectorAll(".sess").forEach((button) => {
+      button.addEventListener("click", () => {
+        const name = button.querySelector("b")?.textContent ?? "会话";
+        toast(`切换到 ${name}`);
+      });
+    });
+
+    document.querySelectorAll(".mfoot .btn").forEach((button) => {
+      button.addEventListener("click", () => toast(button.textContent.trim()));
+    });
+  })();
+</script>
+
+<script>
+  (() => {
+    const toastEl = document.getElementById("toast");
+    let timer = 0;
+    const toast = (message) => {
+      toastEl.textContent = message;
+      toastEl.classList.add("show");
+      clearTimeout(timer);
+      timer = setTimeout(() => toastEl.classList.remove("show"), 1800);
+    };
+
+    const modelTrigger = document.getElementById("model-trigger");
+    const modelPanel = document.getElementById("model-panel");
+    const modelValue = document.getElementById("model-value");
+    modelTrigger.addEventListener("click", () => {
+      const open = modelPanel.hidden;
+      modelPanel.hidden = !open;
+      modelTrigger.setAttribute("aria-expanded", String(open));
+    });
+    for (const option of modelPanel.querySelectorAll(".tool-opt")) {
+      option.addEventListener("click", () => {
+        for (const other of modelPanel.querySelectorAll(".tool-opt")) other.setAttribute("aria-selected", "false");
+        option.setAttribute("aria-selected", "true");
+        modelValue.textContent = option.textContent.trim();
+        modelPanel.hidden = true;
+        modelTrigger.setAttribute("aria-expanded", "false");
+      });
+    }
+    document.getElementById("apply-model").addEventListener("click", () => toast(`已切换到 ${modelValue.textContent}`));
+
+    const autoTrigger = document.getElementById("auto-trigger");
+    const autoPanel = document.getElementById("auto-panel");
+    const autoPill = document.getElementById("auto-pill");
+    let minutes = 10;
+    autoTrigger.addEventListener("click", () => {
+      const open = autoPanel.hidden;
+      autoPanel.hidden = !open;
+      autoTrigger.setAttribute("aria-expanded", String(open));
+    });
+    for (const segment of autoPanel.querySelectorAll(".seg button")) {
+      segment.addEventListener("click", () => {
+        for (const other of autoPanel.querySelectorAll(".seg button")) other.setAttribute("aria-checked", "false");
+        segment.setAttribute("aria-checked", "true");
+        minutes = Number(segment.dataset.min);
+      });
+    }
+    document.getElementById("auto-arm").addEventListener("click", () => {
+      autoPanel.hidden = true;
+      autoTrigger.setAttribute("aria-expanded", "false");
+      autoPill.textContent = `自动放行 · ${minutes} 分钟`;
+      autoPill.hidden = false;
+      toast(`已开始自动放行 ${minutes} 分钟`);
+    });
+    autoPill.addEventListener("click", () => {
+      autoPill.hidden = true;
+      toast("已停止自动放行");
+    });
+
+    document.addEventListener("pointerdown", (event) => {
+      if (!event.target.closest(".tool-group")) {
+        modelPanel.hidden = true;
+        autoPanel.hidden = true;
+        modelTrigger.setAttribute("aria-expanded", "false");
+        autoTrigger.setAttribute("aria-expanded", "false");
+      }
+    });
+  })();
+</script>
+
+<script>
+  (() => {
+    const sheet = document.getElementById("conn-sheet");
+    const mask = document.getElementById("conn-mask");
+    const set = (open) => { sheet.hidden = !open; mask.hidden = !open; };
+    document.querySelector(".machine")?.addEventListener("click", () => set(true));
+    document.getElementById("conn-close").addEventListener("click", () => set(false));
+    mask.addEventListener("click", () => set(false));
+    if (location.hash === "#conn") set(true);
+  })();
+</script>
+
+<script src="./liquid-engine.js"></script>
+<script>
+  (() => {
+    const primary = document.getElementById("hero-primary");
+    const toastEl = document.getElementById("toast");
+    let timer = 0;
+    const toast = (message) => {
+      toastEl.textContent = message;
+      toastEl.classList.add("show");
+      clearTimeout(timer);
+      timer = setTimeout(() => toastEl.classList.remove("show"), 1600);
+    };
+    primary?.addEventListener("click", () => {
+      document.querySelector(".approval")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      toast("已跳到待审批");
+    });
+  })();
+</script>
+<script>
+  (() => {
+    const hero = document.getElementById("hero");
+    const config = {
+      state: "default", motion: 200,
+      accentA: "#d19366", accentB: "#f3d286", accentC: "#259eb6",
+      surface: "#211d18", text: "#f7f9f4",
+      radius: 40, border: 0, surfaceAlpha: 100,
+      glow: 0, blur: 40, shadow: 100, angle: 217,
+      punch: 250, glowIn: 72, occlusion: 100,
+      pointerStrength: 32, ripple: 135, coverage: 100,
+      fieldStrength: 100, flowScale: 59, saturation: 100,
+      soften: 0, material: "veil",
+      pondDrift: 65, pondDuration: 4800, pondSpeed: 85,
+      pondWidth: 52, pondSwirl: 65, pondDamping: 200,
+      pointerRadius: 77, rimStrength: 0, bloomThreshold: 20,
+      ribbonWidth: 28, ribbonBend: 55, ribbonSpecular: 22
+    };
+    let renderer = null;
+    try {
+      renderer = createLiquidRenderer(hero, document.querySelector(".main"), () => config);
+    } catch (error) {
+      console.error("liquid renderer", error);
+    }
+    const setState = (state) => { config.state = state; renderer?.invalidate(); };
+    hero.addEventListener("pointerenter", () => setState("hover"));
+    hero.addEventListener("pointerleave", () => setState("default"));
+    hero.addEventListener("pointermove", (event) => {
+      const rect = hero.getBoundingClientRect();
+      hero.style.setProperty("--mx", `${(((event.clientX - rect.left) / rect.width) * 100).toFixed(1)}%`);
+      hero.style.setProperty("--my", `${(((event.clientY - rect.top) / rect.height) * 100).toFixed(1)}%`);
+    });
+    hero.addEventListener("pointerdown", () => setState("active"));
+    hero.addEventListener("pointerup", () => setState("hover"));
+    hero.addEventListener("focusin", () => setState("focus"));
+    hero.addEventListener("focusout", () => setState("default"));
+  })();
+</script>
+
+<script>
+  (() => {
+    const hero = document.getElementById("hero");
+    const dock = document.getElementById("dock");
+    const config = {
+      state: "default", motion: 200,
+      accentA: "#d19366", accentB: "#f3d286", accentC: "#259eb6",
+      surface: "#211d18", text: "#f7f9f4",
+      radius: 26, border: 0, surfaceAlpha: 100,
+      glow: 0, blur: 40, shadow: 100, angle: 217,
+      punch: 250, glowIn: 72, occlusion: 100,
+      pointerStrength: 32, ripple: 135, coverage: 100,
+      fieldStrength: 100, flowScale: 59, saturation: 100,
+      soften: 0, material: "veil",
+      pondDrift: 65, pondDuration: 4800, pondSpeed: 85,
+      pondWidth: 52, pondSwirl: 65, pondDamping: 200,
+      pointerRadius: 77, rimStrength: 0, bloomThreshold: 20,
+      ribbonWidth: 28, ribbonBend: 55, ribbonSpecular: 22
+    };
+    try {
+      createLiquidRenderer(dock, dock.parentElement, () => config);
+    } catch (error) {
+      console.error("dock renderer", error);
+    }
+
+    const dockDrawer = document.getElementById("dock-drawer");
+    const drawerToggle = document.getElementById("drawer-toggle");
+    const drawerEl = document.getElementById("mdrawer");
+    const syncDock = () => {
+      const drawerOpen = drawerEl.classList.contains("open");
+      dock.hidden = drawerOpen || window.scrollY < 80;
+      dockDrawer.hidden = dock.hidden;
+    };
+    window.addEventListener("scroll", syncDock, { passive: true });
+    new MutationObserver(syncDock).observe(drawerEl, { attributes: true, attributeFilter: ["class"] });
+    syncDock();
+    dockDrawer.addEventListener("click", () => drawerToggle.click());
+
+    const toastEl = document.getElementById("toast");
+    let timer = 0;
+    const toast = (message) => {
+      toastEl.textContent = message;
+      toastEl.classList.add("show");
+      clearTimeout(timer);
+      timer = setTimeout(() => toastEl.classList.remove("show"), 1600);
+    };
+
+    document.getElementById("dock-apply").addEventListener("click", () => toast("已切换到 deepseek-v4"));
+    document.getElementById("dock-stop").addEventListener("click", () => toast("已停止本轮"));
+
+    const auto = document.getElementById("dock-auto");
+    const autoLabel = document.getElementById("dock-auto-label");
+    auto.addEventListener("click", () => {
+      const on = auto.dataset.on !== "1";
+      auto.dataset.on = on ? "1" : "0";
+      auto.classList.toggle("solid", on);
+      autoLabel.textContent = on ? "已放行 10 分钟" : "自动放行";
+      toast(on ? "已开始自动放行 10 分钟" : "已停止自动放行");
+    });
+  })();
+</script>
+</body>
+</html>

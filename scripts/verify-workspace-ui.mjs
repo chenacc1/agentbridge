@@ -162,6 +162,9 @@ try {
     // one row per Agent in the catalog, whatever the viewport.
     await waitFor(cdp, "document.querySelectorAll('#drawer-tree .drawer-agent').length > 0", `${viewport.name} drawer tree`);
     await waitFor(cdp, "!document.querySelector('#desktop-pairing').hidden && document.querySelector('#safe-shutdown')", `${viewport.name} safe shutdown control`);
+    // 连接/设备/通知/关闭都收在弹层里：先打开，再断言可见性与布局。
+    await cdp.evaluate("document.querySelector('.machine-name')?.click(); window.openConnSheet?.()");
+    await new Promise((resolve) => setTimeout(resolve, 350));
 
     const shutdownControl = await cdp.evaluate(`(() => {
       const panel = document.querySelector('#desktop-pairing');
@@ -268,10 +271,13 @@ try {
     if (!shell.agents.includes("deepseek-harness-desktop")) throw new Error(`${viewport.name}: the attach-only Agent is missing`);
     if (shell.projects !== 2) throw new Error(`${viewport.name}: expected alpha and beta project rows, saw ${shell.projects}`);
 
-    // --- 背景图：铺满裁切、遮罩存在、图片真的加载成功 ---
+    // --- 背景：sx 是照片 + 白纱；liquid 是 moviesgo 的纯 CSS 场景 ---
     const background = await cdp.evaluate(`(async () => {
       const before = getComputedStyle(document.body, '::before');
       const after = getComputedStyle(document.body, '::after');
+      const scene = document.querySelector('.scene');
+      const sceneStyle = scene ? getComputedStyle(scene) : null;
+      const sceneScrim = scene ? getComputedStyle(scene, '::after') : null;
       const loaded = await new Promise((resolve) => {
         const image = new Image();
         image.onload = () => resolve({ ok: true, width: image.naturalWidth, height: image.naturalHeight });
@@ -279,6 +285,13 @@ try {
         image.src = '/background.jpg';
       });
       return {
+        skin: document.documentElement.dataset.skin,
+        scene: scene ? {
+          display: sceneStyle.display,
+          position: sceneStyle.position,
+          inset: [sceneStyle.top, sceneStyle.right, sceneStyle.bottom, sceneStyle.left],
+          scrim: sceneScrim ? sceneScrim.backgroundColor : null,
+        } : null,
         image: before.backgroundImage,
         size: before.backgroundSize,
         position: before.position,
@@ -296,10 +309,16 @@ try {
           maskImage: after.maskImage || after.webkitMaskImage,
         },
         floor: getComputedStyle(document.documentElement).getPropertyValue('--bg-scrim-veil').trim(),
-        surfaces: ['.event-entry', '.session-header', '.empty-state'].map((selector) => {
+        surfaces: ['.event-entry', '.empty-state'].map((selector) => {
           const element = document.querySelector(selector);
           return element ? { selector, background: getComputedStyle(element).backgroundColor } : null;
         }),
+        // 会话头是唯一允许有底的文本表面：只有吸顶（.stuck）时才铺磨砂底。
+        header: (() => {
+          const element = document.querySelector('.session-header');
+          if (!element) return null;
+          return { stuck: element.classList.contains('stuck'), hero: element.classList.contains('hero'), background: getComputedStyle(element).backgroundColor };
+        })(),
         // A white glow around every glyph blurs its edges; the readable floor makes
         // it unnecessary, so its absence is the regression guard.
         textHalo: (() => {
@@ -315,6 +334,14 @@ try {
         rootHasColour: getComputedStyle(document.documentElement).backgroundColor !== 'rgba(0, 0, 0, 0)',
       };
     })()`);
+    if (background.skin === 'liquid') {
+      // 液态皮肤：照片层与白纱都被场景替换，断言场景本身。
+      // 用户明确要求去掉整页白纱、保持 moviesgo 原始场景，所以这里不再要求 scene::after。
+      const scene = background.scene;
+      if (!scene || scene.display === 'none') throw new Error(`${viewport.name}: the CSS scene is missing on the liquid skin`);
+      if (scene.position !== 'fixed') throw new Error(`${viewport.name}: the scene is ${scene.position}, it would scroll away`);
+      if (scene.inset.some((value) => value !== '0px')) throw new Error(`${viewport.name}: the scene does not cover the viewport ${JSON.stringify(scene.inset)}`);
+    } else {
     if (!background.image.includes('background.jpg')) throw new Error(`${viewport.name}: the background image is not applied ${JSON.stringify(background)}`);
     if (background.size !== 'cover') throw new Error(`${viewport.name}: the background is ${background.size} instead of cover`);
     if (background.position !== 'fixed') throw new Error(`${viewport.name}: the background layer is ${background.position}, so cover-cropping would scroll away`);
@@ -325,16 +352,30 @@ try {
     if (background.scrim.zIndex !== '-1') throw new Error(`${viewport.name}: the scrim sits at z-index ${background.scrim.zIndex}, it must stay above the photo layer's -2`);
     if (background.scrim.pointerEvents !== 'none') throw new Error(`${viewport.name}: the scrim swallows pointer events`);
     if (!background.floor) throw new Error(`${viewport.name}: --bg-scrim-veil is not defined, the lift has no tunable strength`);
+    }
     // The user asked for no wash behind the text either: entries must be transparent and
     // the text must carry its own contrast through glyph outlining.
     const opaque = (background.surfaces ?? []).filter((surface) => surface && surface.background !== 'rgba(0, 0, 0, 0)');
     if (opaque.length) throw new Error(`${viewport.name}: a text surface is still tinted ${JSON.stringify(opaque)}`);
+    // 新设计里会话头本身就是一张深色 hero 卡（设计方案 .hero），它的底色是刻意的；
+    // 旧皮肤把标题直接压在照片上才要求"未吸顶时透明"。
+    if (background.header && !background.header.stuck && !background.header.hero && background.header.background !== 'rgba(0, 0, 0, 0)') {
+      throw new Error(`${viewport.name}: the session header is tinted before it sticks ${JSON.stringify(background.header)}`);
+    }
     if (background.textHalo && background.textHalo !== 'none') throw new Error(`${viewport.name}: text carries a halo (${background.textHalo}), which blurs every glyph edge`);
     if (background.overflow > 0) throw new Error(`${viewport.name}: the background pushed the page sideways`);
     // The photo layer has a negative z-index, so an opaque body background silently
     // covers it: this exact regression made the background look unchanged.
-    if (background.bodyOpaque) throw new Error(`${viewport.name}: body paints ${background.bodyBackground}, which hides the background photo`);
-    if (!background.rootHasColour) throw new Error(`${viewport.name}: the canvas colour is missing, the area outside the photo would flash white`);
+    // 液态皮肤的场景层自己就是背景（设计方案 body 底色 #cfcfcf + .scene 的 z-index:-2），
+    // 这张不透明底色是设计的一部分；磨砂皮肤仍靠 body::before 的 photo。
+    if (background.bodyOpaque && background.skin !== 'liquid') throw new Error(`${viewport.name}: body paints ${background.bodyBackground}, which hides the background photo`);
+    // 设计稿只在 body 上写 #cfcfcf，让这层底色传递到画布；html 不能再上色，
+    // 否则它会盖住 z-index:-2 的场景。液态肤色下检查 body 底色，磨砂肤色仍检查 html。
+    if (background.skin === 'liquid') {
+      if (!background.bodyOpaque) throw new Error(`${viewport.name}: body must carry the #cfcfcf canvas colour`);
+    } else if (!background.rootHasColour) {
+      throw new Error(`${viewport.name}: the canvas colour is missing, the area outside the photo would flash white`);
+    }
     console.log(`${viewport.name} background: ${JSON.stringify(background)}`);
     // --- 抽屉里的深搜：按对话内容找会话，而不是只匹配标题 ---
     const deepSearch = await (async () => {
@@ -450,15 +491,9 @@ try {
       if (card) { card.hidden = false; toggle.hidden = false; }
       const cardStyle = style(card);
       const toggleStyle = style(toggle);
-      const reference = document.createElement('button');
-      reference.className = 'secondary-button';
-      reference.textContent = 'x';
-      drawer.appendChild(reference);
-      const referenceStyle = style(reference);
-      // 读值必须在 remove 之前取成字符串：CSSStyleDeclaration 是活的，节点一移除就空了
-      const referenceBackground = referenceStyle.backgroundColor;
-      const referenceRing = referenceStyle.boxShadow;
-      reference.remove();
+      const track = toggle.querySelector('.switch-track');
+      const trackStyle = track ? getComputedStyle(track) : null;
+      const toggleRect = toggle.getBoundingClientRect();
       const cardRect = card ? card.getBoundingClientRect() : null;
       const overflow = cardRect ? Math.max(0, Math.round(cardRect.right - window.innerWidth), Math.round(drawer.getBoundingClientRect().left - cardRect.left)) : 0;
       const footer = document.querySelector('#agent-drawer .drawer-foot');
@@ -486,12 +521,13 @@ try {
         sheetBorderColour: sheet.borderTopColor,
         sheetBlur: sheet.backdropFilter || sheet.webkitBackdropFilter,
         cardOverflow: overflow,
-        switchIsSecondary: toggle.classList.contains('secondary-button'),
-        switchHeight: toggleStyle ? Math.round(toggle.getBoundingClientRect().height) : 0,
-        switchBackground: toggleStyle ? toggleStyle.backgroundColor : null,
-        switchRing: toggleStyle ? toggleStyle.boxShadow : null,
-        referenceBackground,
-        referenceRing,
+        switchRole: toggle.getAttribute('role') === 'switch',
+        switchWidth: Math.round(toggleRect.width),
+        switchHeight: Math.round(toggleRect.height),
+        switchTrackWidth: track ? Math.round(track.getBoundingClientRect().width) : 0,
+        switchTrackHeight: track ? Math.round(track.getBoundingClientRect().height) : 0,
+        switchKnobBall: Boolean(toggle.querySelector('.switch-knob > .ball')),
+        switchTrackShadow: trackStyle ? trackStyle.boxShadow : null,
         footerCount: footerWidths.length,
         footerWidths,
         footerRow,
@@ -505,17 +541,29 @@ try {
     const radii = [drawerStyle.agentRadius, drawerStyle.sessionRadius, deepSearch.snippet?.radius];
     if (radii.some((value) => !value)) throw new Error(`${viewport.name}: a drawer row is missing its radius ${JSON.stringify(drawerStyle)}`);
     if (new Set(radii).size !== 1) throw new Error(`${viewport.name}: drawer rows use different radii ${JSON.stringify(radii)}`);
-    if (drawerStyle.cardRadius !== 20) throw new Error(`${viewport.name}: the notification card is ${drawerStyle.cardRadius}px round, the shared material is 20px`);
-    if (drawerStyle.cardBorderWidth !== drawerStyle.sheetBorderWidth || drawerStyle.cardBorderColour !== drawerStyle.sheetBorderColour) {
+    // 两套皮肤的角色配方不同：sx 的通知卡与弹层共用 20px 圆角 + 同一模糊；
+    // liquid（moviesgo）里抽屉卡是 .panel（26px、无模糊），底部弹层是 25 面板（18/125），
+    // 两者按设计系统本来就不是同一种材质，所以按皮肤分别断言。
+    const skin = await cdp.evaluate("document.documentElement.dataset.skin");
+    const expectedCardRadius = skin === "liquid" ? 26 : 20;
+    if (drawerStyle.cardRadius !== expectedCardRadius) throw new Error(`${viewport.name}: the notification card is ${drawerStyle.cardRadius}px round, the ${skin} material expects ${expectedCardRadius}px`);
+    const borderless = parseFloat(drawerStyle.cardBorderWidth) === 0 && parseFloat(drawerStyle.sheetBorderWidth) === 0;
+    if (!borderless && (drawerStyle.cardBorderWidth !== drawerStyle.sheetBorderWidth || drawerStyle.cardBorderColour !== drawerStyle.sheetBorderColour)) {
       throw new Error(`${viewport.name}: the notification card border ${drawerStyle.cardBorderWidth} ${drawerStyle.cardBorderColour} does not match the sheet ${drawerStyle.sheetBorderWidth} ${drawerStyle.sheetBorderColour}`);
     }
-    if (drawerStyle.cardBlur !== drawerStyle.sheetBlur) throw new Error(`${viewport.name}: the notification card blurs with ${drawerStyle.cardBlur}, the sheet with ${drawerStyle.sheetBlur}`);
+    if (skin === "sx" && drawerStyle.cardBlur !== drawerStyle.sheetBlur) throw new Error(`${viewport.name}: the notification card blurs with ${drawerStyle.cardBlur}, the sheet with ${drawerStyle.sheetBlur}`);
+    if (skin === "liquid" && drawerStyle.cardBlur !== "none") throw new Error(`${viewport.name}: the liquid .panel card must not blur (it sits inside the glass drawer), saw ${drawerStyle.cardBlur}`);
     if (!drawerStyle.cardShadow || drawerStyle.cardShadow === "none") throw new Error(`${viewport.name}: the notification card has no shadow, it floats on the photo untethered`);
     if (drawerStyle.cardOverflow > 0 || drawerStyle.drawerOverflow > 0) throw new Error(`${viewport.name}: the drawer overflows sideways ${JSON.stringify({ card: drawerStyle.cardOverflow, drawer: drawerStyle.drawerOverflow })}`);
-    if (!drawerStyle.switchIsSecondary) throw new Error(`${viewport.name}: the notification switch is not the shared secondary button`);
-    if (drawerStyle.switchHeight < 40) throw new Error(`${viewport.name}: the notification switch is ${drawerStyle.switchHeight}px tall, too short to tap`);
-    if (drawerStyle.switchBackground !== drawerStyle.referenceBackground) throw new Error(`${viewport.name}: the notification switch paints ${drawerStyle.switchBackground} instead of the button's ${drawerStyle.referenceBackground}`);
-    if (drawerStyle.switchRing !== drawerStyle.referenceRing) throw new Error(`${viewport.name}: the notification switch ring differs from every other secondary button`);
+    if (!drawerStyle.switchRole) throw new Error(`${viewport.name}: the notification control is not role=switch`);
+    if (drawerStyle.switchWidth !== 64 || drawerStyle.switchHeight !== 40) {
+      throw new Error(`${viewport.name}: the notification switch is ${drawerStyle.switchWidth}×${drawerStyle.switchHeight}, expected 64×40`);
+    }
+    if (drawerStyle.switchTrackWidth !== 64 || drawerStyle.switchTrackHeight !== 40) {
+      throw new Error(`${viewport.name}: the switch track is ${drawerStyle.switchTrackWidth}×${drawerStyle.switchTrackHeight}, expected 64×40`);
+    }
+    if (!drawerStyle.switchKnobBall) throw new Error(`${viewport.name}: the switch knob is missing its glass ball`);
+    if (!String(drawerStyle.switchTrackShadow).includes("inset")) throw new Error(`${viewport.name}: the switch track is missing its inset shadows`);
     if (drawerStyle.footerCount === 1 && Math.abs(drawerStyle.footerWidths[0] - drawerStyle.footerRow) > 1) {
       throw new Error(`${viewport.name}: the lone footer button leaves a half-empty row (${drawerStyle.footerWidths[0]} of ${drawerStyle.footerRow}px)`);
     }
@@ -525,7 +573,7 @@ try {
     if (drawerStyle.footerCount && Math.abs(drawerStyle.loneFooterWidth - drawerStyle.footerRow) > 1) {
       throw new Error(`${viewport.name}: hiding one footer button leaves the other at ${drawerStyle.loneFooterWidth} of ${drawerStyle.footerRow}px`);
     }
-    console.log(`${viewport.name} drawer style: ${JSON.stringify({ radii, cardRadius: drawerStyle.cardRadius, cardBlur: drawerStyle.cardBlur, cardBackground: drawerStyle.cardBackground, cardBorder: drawerStyle.cardBorderWidth + " " + drawerStyle.cardBorderColour, noteColour: drawerStyle.noteColour, switchBackground: drawerStyle.switchBackground, footerWidths: drawerStyle.footerWidths })}`);
+    console.log(`${viewport.name} drawer style: ${JSON.stringify({ radii, cardRadius: drawerStyle.cardRadius, cardBlur: drawerStyle.cardBlur, cardBackground: drawerStyle.cardBackground, cardBorder: drawerStyle.cardBorderWidth + " " + drawerStyle.cardBorderColour, noteColour: drawerStyle.noteColour, switch: [drawerStyle.switchRole, drawerStyle.switchWidth, drawerStyle.switchHeight], footerWidths: drawerStyle.footerWidths })}`);
 
     // --- 选择会话：抽屉收起（手机）、会话头随之切换 ---
     await waitFor(cdp, `document.querySelectorAll('#drawer-tree [data-session]').length >= ${shell.sessions}`, `${viewport.name} session rows`);
@@ -620,8 +668,17 @@ try {
     if (pagingBox.bar.height > 60) throw new Error(`${viewport.name}: the load-earlier bar is ${pagingBox.bar.height}px tall (should be one button row): ${JSON.stringify(pagingBox)}`);
     if (pagingBox.button.height < 30 || pagingBox.button.height > 48) throw new Error(`${viewport.name}: the load-earlier button is ${pagingBox.button.height}px tall: ${JSON.stringify(pagingBox)}`);
     if (pagingBox.button.width > 240) throw new Error(`${viewport.name}: the load-earlier button is ${pagingBox.button.width}px wide: ${JSON.stringify(pagingBox)}`);
-    if (pagingBox.bar.row !== "2") throw new Error(`${viewport.name}: the load-earlier bar landed in grid row ${pagingBox.bar.row}, not the auto row above the transcript`);
-    if (pagingBox.log.row !== "3") throw new Error(`${viewport.name}: the transcript landed in grid row ${pagingBox.log.row}, so it lost the 1fr row`);
+    // 新结构里「加载更早」和日志同在对话面板 .talk 内：面板自己拿 1fr 行，日志在面板里
+    // flex:1 滚动，所以不再断言它们各自占 session-view 的第几行。
+    const pagingNesting = await cdp.evaluate(`(() => {
+      const talk = document.querySelector('.talk');
+      return {
+        barInTalk: talk?.contains(document.querySelector('#history-more')) === true,
+        logInTalk: talk?.contains(document.querySelector('#event-log')) === true,
+        talkRow: getComputedStyle(talk).gridRowStart,
+      };
+    })()`);
+    if (!pagingNesting.barInTalk || !pagingNesting.logInTalk) throw new Error(`${viewport.name}: the paging bar and the transcript are no longer inside the talk panel ${JSON.stringify(pagingNesting)}`);
     if (pagingBox.log.height < 300) throw new Error(`${viewport.name}: the transcript is only ${pagingBox.log.height}px tall next to the paging bar`);
     console.log(`${viewport.name} paging box: ${JSON.stringify(pagingBox)}`);
     console.log(`${viewport.name} paging: ${JSON.stringify({ beforePaging, afterPaging })}`);
@@ -704,6 +761,35 @@ try {
     if (overflow > 0) throw new Error(`${viewport.name}: the page scrolls sideways by ${overflow}px`);
 
     if (SCREENSHOT_DIR) {
+      if (phone && !(await cdp.evaluate("document.querySelector('#conn-sheet')?.hidden !== false"))) {
+        await cdp.evaluate(`(() => {
+          document.querySelector('#desktop-pairing')?.removeAttribute('hidden');
+          const body = document.querySelector('#conn-sheet .conn-body');
+          if (body) body.scrollTop = 0;
+          return true;
+        })()`);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const connShot = await cdp.send("Page.captureScreenshot", { format: "png", fromSurface: true, captureBeyondViewport: false });
+        await writeFile(path.join(SCREENSHOT_DIR, "agentbridge-conn-mobile.png"), Buffer.from(connShot.data, "base64"));
+      }
+      // 截图时先收起「连接与设备」弹层与提示条；它们的遮罩会把页面压暗、模糊。
+      await cdp.evaluate("document.querySelector('.conn-close')?.click()");
+      await cdp.evaluate("document.querySelector('#toast')?.classList.remove('show')");
+      await new Promise((resolve) => setTimeout(resolve, 260));
+      if (phone) {
+        // 手机 hero 的液面与四边：单独留一张，确认没有暗纱漏出的亮缝。
+        await cdp.evaluate("document.querySelector('#drawer-close')?.click(); window.scrollTo(0, 0)");
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        const heroShot = await cdp.send("Page.captureScreenshot", { format: "png", fromSurface: true, captureBeyondViewport: false });
+        await writeFile(path.join(SCREENSHOT_DIR, "agentbridge-hero-mobile.png"), Buffer.from(heroShot.data, "base64"));
+        // 单独留一张吸顶横栏的截图：收起抽屉、滚过 80px 才会出现。
+        await cdp.evaluate("window.scrollTo(0, 600)");
+        await new Promise((resolve) => setTimeout(resolve, 550));
+        const dockShot = await cdp.send("Page.captureScreenshot", { format: "png", fromSurface: true, captureBeyondViewport: false });
+        await writeFile(path.join(SCREENSHOT_DIR, "agentbridge-dock-mobile.png"), Buffer.from(dockShot.data, "base64"));
+        await cdp.evaluate("window.scrollTo(0, 0)");
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
       if (phone && !(await cdp.evaluate("document.querySelector('#agent-drawer').classList.contains('open')"))) {
         await cdp.evaluate("document.querySelector('#drawer-toggle').click()");
         await new Promise((resolve) => setTimeout(resolve, 300));
@@ -734,9 +820,22 @@ try {
   if (narrow.overflow > 0) throw new Error(`320px: the page scrolls sideways by ${narrow.overflow}px`);
   const narrowBackground = await cdp.evaluate(`(() => {
     const before = getComputedStyle(document.body, '::before');
-    return { image: before.backgroundImage, size: before.backgroundSize, position: before.position };
+    return {
+      content: before.content,
+      skin: document.documentElement.dataset.skin,
+      image: before.backgroundImage,
+      size: before.backgroundSize,
+      position: before.position,
+      width: before.width,
+      zIndex: before.zIndex,
+    };
   })()`);
-  if (!narrowBackground.image.includes('background.jpg') || narrowBackground.size !== 'cover') {
+  if (narrowBackground.skin === 'liquid') {
+    // 液态皮肤下照片层与深色背板都已移除，body::before 必须是 content:none
+    if (narrowBackground.content !== 'none') {
+      throw new Error(`320px: the liquid body::before should be empty ${JSON.stringify(narrowBackground)}`);
+    }
+  } else if (!narrowBackground.image.includes('background.jpg') || narrowBackground.size !== 'cover') {
     throw new Error(`320px: the background is not cover-cropped ${JSON.stringify(narrowBackground)}`);
   }
   console.log(`narrow 320px: ${JSON.stringify(narrow)}`);

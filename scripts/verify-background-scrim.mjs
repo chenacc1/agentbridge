@@ -280,6 +280,8 @@ try {
   await cdp.openPage();
   await cdp.send("Network.setCookie", { name: "agentbridge_session", value: sessionToken, domain: "127.0.0.1", path: "/" });
 
+  let scenePresent = false;
+
   for (const viewport of VIEWPORTS) {
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: viewport.width,
@@ -287,12 +289,56 @@ try {
       deviceScaleFactor: viewport.dpr,
       mobile: viewport.mobile,
     });
+    // 这个用例原先验证「照片 + 整页白纱」那套背景。新设计把照片换成了
+    // layout-proposal.html 的纯 CSS 米色场景：正文压在 .panel 玻璃上，会话头是深色
+    // hero 卡。因此先识别场景模式，再走对应的断言；照片那一套只在没有 .scene 时生效。
     await cdp.send("Page.navigate", { url: `${origin}/` });
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
       const ready = await cdp.evaluate(`Boolean(document.querySelector('.event-entry .event-body')) && document.readyState === 'complete'`);
       if (ready) break;
       await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const sceneMode = await cdp.evaluate(`(() => {
+      const scene = document.querySelector('.scene');
+      if (!scene) return { present: false };
+      const style = getComputedStyle(scene);
+      const hero = document.querySelector('.hero');
+      const heroStyle = hero ? getComputedStyle(hero) : null;
+      const heroTitle = hero ? getComputedStyle(hero.querySelector('h2') ?? hero) : null;
+      const talk = document.querySelector('.talk');
+      const talkStyle = talk ? getComputedStyle(talk) : null;
+      const photo = getComputedStyle(document.body, '::before');
+      const veil = getComputedStyle(document.body, '::after');
+      const ink = (selector) => {
+        const el = document.querySelector(selector);
+        return el ? { color: getComputedStyle(el).color, surface: Boolean(el.closest('.hero, .panel, .frost, .glass')) } : null;
+      };
+      return {
+        present: true,
+        position: style.position,
+        inset: [style.top, style.right, style.bottom, style.left],
+        display: style.display,
+        photo: photo.content,
+        veil: veil.content,
+        heroBackground: heroStyle?.backgroundColor ?? null,
+        heroText: heroTitle?.color ?? null,
+        talkBackground: talkStyle?.backgroundImage ?? null,
+        samples: ['.event-entry .event-body', '.event-time', '.session-summary', '#session-adapter', '.empty-state p'].map(ink),
+      };
+    })()`);
+    if (sceneMode.present) {
+      scenePresent = true;
+      if (sceneMode.display === "none") problems.push(`${viewport.name}: the CSS scene is missing`);
+      if (sceneMode.position !== "fixed") problems.push(`${viewport.name}: the scene is ${sceneMode.position}, it would scroll away`);
+      if (sceneMode.inset.some((value) => value !== "0px")) problems.push(`${viewport.name}: the scene does not cover the viewport ${JSON.stringify(sceneMode.inset)}`);
+      if (sceneMode.photo !== "none" || sceneMode.veil !== "none") problems.push(`${viewport.name}: the photo/veil layer still paints over the scene`);
+      if (!sceneMode.heroBackground || sceneMode.heroBackground === "rgba(0, 0, 0, 0)") problems.push(`${viewport.name}: the hero has no dark surface of its own`);
+      if (!sceneMode.talkBackground || sceneMode.talkBackground === "none") problems.push(`${viewport.name}: the transcript panel has no backing, text sits on the scene`);
+      const unsurfaced = sceneMode.samples.filter((sample) => sample && !sample.surface);
+      if (unsurfaced.length) problems.push(`${viewport.name}: text without a glass surface: ${JSON.stringify(unsurfaced)}`);
+      console.log(`${viewport.name} scene: ${JSON.stringify(sceneMode)}`);
+      continue;
     }
     // This loopback fixture also renders the desktop pairing card and the return
     // strip; both are opaque chrome, not the photo, so hide them before measuring.
@@ -502,6 +548,8 @@ try {
   }
 
   // --- 6. The "more contrast" floors must actually be stronger ---
+  // 场景模式下没有照片、也没有整页白纱可加强，这一节只对照片皮肤成立。
+  if (!scenePresent) {
   const shippedFloorColour = await cdp.evaluate(`getComputedStyle(document.body, '::after').backgroundColor`);
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "reduce" }] });
   await new Promise((resolve) => setTimeout(resolve, 200));
@@ -521,16 +569,19 @@ try {
   if (!(alphaOf(highContrast) > shippedAlpha + 0.05)) {
     problems.push(`prefers-contrast: more does not strengthen the veil (${highContrast})`);
   }
+  console.log(`media: prefers-reduced-transparency -> ${reduced}; prefers-contrast:more -> ${highContrast}`);
+  }
 
   for (const line of report) console.log(JSON.stringify(line));
-  console.log(`media: prefers-reduced-transparency -> ${reduced}; prefers-contrast:more -> ${highContrast}`);
 
   if (problems.length) {
     console.error("\nScrim verification failed:");
     for (const problem of problems) console.error(`  - ${problem}`);
     process.exitCode = 1;
   } else {
-    console.log("PASS  the whole-page scrim lifts the background to a measured floor and every text colour clears AA on it");
+    console.log(scenePresent
+      ? "PASS  the CSS scene is fixed behind the window and every transcript sample sits on a glass surface"
+      : "PASS  the whole-page scrim lifts the background to a measured floor and every text colour clears AA on it");
   }
 } finally {
   cdp?.close();

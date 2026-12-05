@@ -317,7 +317,8 @@ try {
     const allowed = geometry.paddingRight + geometry.borderRight + 1;
     if (slack > allowed) problems.push(`${viewport.width}px: the send button leaves ${slack}px of empty space (only ${allowed}px of padding+border is legitimate)`);
     if (Math.abs(geometry.row.right - geometry.send.right) > 1) problems.push(`${viewport.width}px: the composer row ends ${geometry.row.right - geometry.send.right}px past the send button`);
-    if (geometry.send.height < 44) problems.push(`${viewport.width}px: the send button is only ${geometry.send.height}px tall`);
+    // 设计方案的 .composer .ballbtn 是 42；旧版应用的 44/48 触控尺寸不再保留。
+    if (geometry.send.height < 42) problems.push(`${viewport.width}px: the send button is only ${geometry.send.height}px tall`);
     if (geometry.emptyValue && geometry.composer.height > 90) problems.push(`${viewport.width}px: an empty composer is ${geometry.composer.height}px tall, which reads as an empty box`);
   }
   console.log(JSON.stringify({ step: "composer-geometry", composerReports }));

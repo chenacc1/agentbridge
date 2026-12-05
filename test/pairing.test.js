@@ -42,3 +42,35 @@ test("a pairing QR target is available only while that pairing is pending", () =
   now += 101;
   assert.throws(() => manager.getPendingPairing(expired.id), /invalid, expired, or already used/);
 });
+
+test("a used session is renewed at its halfway point and still expires when idle", () => {
+  let now = 1_000;
+  const manager = new PairingManager({ pairingTtlMs: 100, sessionTtlMs: 1_000, now: () => now });
+  const pairing = manager.createPairing("https://example.test");
+  const session = manager.exchange(pairing.id, "phone");
+
+  // Still in the first half: nothing to renew.
+  assert.equal(manager.renewIfNeeded(session.id), null);
+
+  now += 600; // 400 ms left, less than half the TTL
+  assert.deepEqual(manager.renewIfNeeded(session.id), { expiresAt: now + 1_000 });
+  assert.equal(manager.authenticate(session.token).expiresAt, now + 1_000);
+
+  // Renewal is a window, not a permanent pass: idle for a full TTL and it is gone.
+  now += 1_001;
+  assert.equal(manager.authenticate(session.token), null);
+  assert.equal(manager.renewIfNeeded(session.id), null);
+});
+
+test("an expired or revoked session cannot be renewed", () => {
+  let now = 1_000;
+  const manager = new PairingManager({ pairingTtlMs: 100, sessionTtlMs: 1_000, now: () => now });
+  const session = manager.createSession("phone");
+  manager.revoke(session.id);
+  now += 600;
+  assert.equal(manager.renewIfNeeded(session.id), null);
+
+  const past = manager.createSession("other phone");
+  now += 1_001;
+  assert.equal(manager.renewIfNeeded(past.id), null);
+});

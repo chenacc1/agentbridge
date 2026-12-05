@@ -5,6 +5,7 @@ import path from "node:path";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createBridge } from "../src/server.js";
 import { AdapterRegistry } from "../src/adapter-registry.js";
+import { PairingManager } from "../src/pairing.js";
 
 function cookieFrom(response) {
   return response.headers.get("set-cookie").split(";", 1)[0];
@@ -53,6 +54,49 @@ test("Cloudflare mode keeps the loopback desktop login usable over HTTP", async 
   });
   assert.equal(revoke.status, 200);
   assert.doesNotMatch(revoke.headers.get("set-cookie"), /; Secure/i);
+});
+
+test("the shell serves the glass-ball engine and versions the module skin.js imports", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "agentbridge-shell-assets-"));
+  const config = {
+    host: "127.0.0.1",
+    port: 0,
+    advertisedOrigin: "http://127.0.0.1:0",
+    secureCookies: false,
+    dataDir: directory,
+    projects: new Map([["demo", directory]]),
+    pairingTtlMs: 10_000,
+    sessionTtlMs: 60_000,
+    machineName: "Shell assets test",
+  };
+  const bridge = await createBridge({ config });
+  await new Promise((resolve) => bridge.server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${bridge.server.address().port}`;
+  t.after(async () => {
+    bridge.server.closeAllConnections();
+    await new Promise((resolve) => bridge.server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  // skin.js is a module; a 404 on any import stops every decoration (balls, dock, press)
+  // without an error the page can show. The engine must be served and the import must
+  // carry the same content hash as the rest of the JS bundle.
+  const skin = await fetch(`${origin}/skin.js`);
+  assert.equal(skin.status, 200);
+  const skinText = await skin.text();
+  const imported = skinText.match(/"\/liquid-engine\.js\?v=([0-9a-f]{10})"/);
+  assert.ok(imported, "skin.js must import the ball engine with a content version");
+  const engine = await fetch(`${origin}/liquid-engine.js?v=${imported[1]}`);
+  assert.equal(engine.status, 200);
+  assert.match(engine.headers.get("cache-control") ?? "", /immutable/);
+  const engineText = await engine.text();
+  assert.match(engineText, /function createLiquidRenderer/);
+  assert.match(engineText, /export \{ createLiquidRenderer, LIQUID_SPEC \}/);
+
+  // The unversioned URL still answers (a stale page must not get a 404).
+  const bare = await fetch(`${origin}/liquid-engine.js`);
+  assert.equal(bare.status, 200);
+  assert.equal(bare.headers.get("cache-control"), "no-store");
 });
 
 test("local safe shutdown rejects active turns, disposes sessions, and closes the HTTP server", async (t) => {
@@ -1063,9 +1107,163 @@ test("the shell is versioned so a phone can cache it, while the HTML stays fresh
   assert.equal(bare.headers.get("cache-control"), "no-store");
   await bare.arrayBuffer();
 
-  // The stylesheet carries the photo's version, so replacing only the picture still
-  // busts the cache instead of leaving a stale background forever.
+  // 设计方案的背景是纯 CSS 场景，不再拉取 background.jpg；样式表本身仍按内容哈希
+  // 版本化（上面的循环已经验证了它带自己的 version 且可缓存）。
   const cssUrl = versioned.find((asset) => asset.file === "styles.css");
   const css = await (await fetch(`${origin}/styles.css?v=${cssUrl.version}`)).text();
-  assert.match(css, /url\("\/background\.jpg\?v=[0-9a-f]{10}"\)/, "the stylesheet does not version the background image");
+  assert.doesNotMatch(css, /background\.jpg/, "the CSS scene must not pull the retired photo");
+});
+
+// Manually advanceable clock for the channel-stale window and session expiry.
+function withGracefulClock(t) {
+  const realNow = Date.now;
+  let offset = 0;
+  Date.now = () => realNow() + offset;
+  t.after(() => {
+    Date.now = realNow;
+  });
+  return {
+    advance(ms) {
+      offset += ms;
+    },
+  };
+}
+
+test("a phone that keeps using the console is renewed instead of being logged out, and an idle one still expires", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "agentbridge-renewal-"));
+  let now = 1_000_000;
+  const pairing = new PairingManager({
+    pairingTtlMs: 10_000,
+    sessionTtlMs: 60_000,
+    now: () => now,
+    storePath: path.join(directory, "sessions.json"),
+  });
+  const config = {
+    host: "127.0.0.1",
+    port: 0,
+    advertisedOrigin: "http://127.0.0.1:0",
+    secureCookies: false,
+    dataDir: directory,
+    projects: new Map([["demo", directory]]),
+    pairingTtlMs: 10_000,
+    sessionTtlMs: 60_000,
+    machineName: "Renewal test",
+  };
+  const bridge = await createBridge({ config, pairing });
+  await new Promise((resolve) => bridge.server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${bridge.server.address().port}`;
+  t.after(async () => {
+    bridge.server.closeAllConnections();
+    await new Promise((resolve) => bridge.server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const code = new URL(bridge.getCurrentPairing().url).searchParams.get("code");
+  const exchange = await fetch(`${origin}/api/pairings/exchange`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({ code, deviceName: "Phone" }),
+  });
+  assert.equal(exchange.status, 201);
+  const cookie = cookieFrom(exchange);
+
+  // Still in the first half of the window: no cookie is pushed.
+  const early = await fetch(`${origin}/api/state`, { headers: { cookie } });
+  assert.equal(early.status, 200);
+  assert.equal(early.headers.get("set-cookie"), null);
+
+  // Past halfway: the next authenticated request extends the session and the
+  // refreshed cookie rides the same response.
+  now += 40_000;
+  const renewed = await fetch(`${origin}/api/state`, { headers: { cookie } });
+  assert.equal(renewed.status, 200);
+  assert.match(renewed.headers.get("set-cookie"), /^agentbridge_session=/);
+  assert.match(renewed.headers.get("set-cookie"), /Max-Age=60/);
+
+  // The original expiry has passed, but the renewal kept the phone paired.
+  now += 30_000;
+  const stillValid = await fetch(`${origin}/api/state`, { headers: { cookie } });
+  assert.equal(stillValid.status, 200);
+
+  // A device left idle for a full TTL after its last renewal is logged out.
+  now += 61_000;
+  const expired = await fetch(`${origin}/api/state`, { headers: { cookie } });
+  assert.equal(expired.status, 401);
+});
+
+test("a restarted desktop companion finds and re-attaches the conversations the phone already paired", async (t) => {
+  const clock = withGracefulClock(t);
+  const directory = await mkdtemp(path.join(os.tmpdir(), "agentbridge-dsh-restore-"));
+  const config = {
+    host: "127.0.0.1",
+    port: 0,
+    advertisedOrigin: "http://127.0.0.1:9999",
+    secureCookies: false,
+    dataDir: directory,
+    projects: new Map(),
+    pairingTtlMs: 10_000,
+    sessionTtlMs: 60_000,
+    machineName: "DSH restore test",
+  };
+  const bridge = await createBridge({ config });
+  await new Promise((resolve) => bridge.server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${bridge.server.address().port}`;
+  t.after(async () => {
+    bridge.server.closeAllConnections();
+    await new Promise((resolve) => bridge.server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const registered = await (await fetch(`${origin}/api/local/dsh-desktop/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sessionId: "desktop-restart-123", cwd: directory, title: "Restartable conversation" }),
+  })).json();
+  assert.equal(registered.session.providerSessionId, "desktop-restart-123");
+
+  // While the companion polls, the conversation is connected, so nothing needs restoring.
+  let expected = await (await fetch(`${origin}/api/local/dsh-desktop/expected`)).json();
+  assert.deepEqual(expected.providerSessionIds, []);
+
+  // The desktop app was closed or updated: no poll arrives for longer than the
+  // liveness window, and the bridge now names the conversation as one to recover.
+  clock.advance(90_000);
+  expected = await (await fetch(`${origin}/api/local/dsh-desktop/expected`)).json();
+  assert.deepEqual(expected.providerSessionIds, ["desktop-restart-123"]);
+
+  // The restored companion re-registers with `existingOnly`: the bridge binds the
+  // session the phone already owns instead of minting a new one.
+  const reconnect = await fetch(`${origin}/api/local/dsh-desktop/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      sessionId: "desktop-restart-123",
+      cwd: directory,
+      title: "Restartable conversation",
+      reconnect: true,
+      existingOnly: true,
+    }),
+  });
+  assert.equal(reconnect.status, 200);
+  const reconnected = await reconnect.json();
+  assert.equal(reconnected.reconnected, true);
+  assert.equal(reconnected.session.id, registered.session.id);
+  assert.deepEqual(await (await fetch(`${origin}/api/local/dsh-desktop/expected`)).json(), { providerSessionIds: [] });
+
+  // A conversation the phone never paired is refused, and must not appear as a
+  // second session in the phone's drawer.
+  const unknown = await fetch(`${origin}/api/local/dsh-desktop/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      sessionId: "never-paired-123",
+      cwd: directory,
+      title: "Never paired",
+      reconnect: true,
+      existingOnly: true,
+    }),
+  });
+  assert.equal(unknown.status, 404);
+  const dshSessions = bridge.sessions.list().filter((session) => session.adapterId === "deepseek-harness-desktop");
+  assert.equal(dshSessions.length, 1);
 });

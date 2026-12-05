@@ -45,7 +45,8 @@ test("tool activity is one line naming the tool, with the raw material behind a 
   const entries = buildEntries(store.events);
   const rendered = entries.at(-1).html;
   assert.match(rendered, /调用 Bash/);
-  assert.match(rendered, /<details class="tool-output"><summary>详情<\/summary>/);
+  assert.match(rendered, /<details class="tool-output"><summary>展开完整输出<\/summary>/);
+  assert.match(rendered, /<button class="tool-copy" type="button" data-copy-tool="netstat -ano \| findstr 8787">复制命令<\/button>/);
   const summary = rendered.split("<details")[0];
   // The program name is enough to say "what is happening"; the arguments stay inside.
   assert.match(summary, /netstat/);
