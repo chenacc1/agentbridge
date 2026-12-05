@@ -1137,21 +1137,23 @@ function connectEvents() {
  */
 async function catchUpTranscript() {
   const sessionId = model.selectedId;
-  if (!sessionId) return;
+  if (!sessionId) return 0;
   try {
     const page = await api(`/api/sessions/${encodeURIComponent(sessionId)}/history?limit=${HISTORY_LIMIT}`);
     const added = mergeHistory(model.events, model.deltaEvents, page.events, model.eventIds);
     for (const event of page.events ?? []) {
       if (Number.isFinite(event.seq) && event.seq > model.lastSeq) model.lastSeq = event.seq;
     }
-    if (!added) return;
+    if (!added) return 0;
     if (trimEvents(model.events, model.deltaEvents, { keepSessionId: model.selectedId })) {
       model.eventIds = new Set(model.events.map((event) => event.eventId).filter(Boolean));
     }
     scheduleRender();
+    return added;
   } catch {
     // Offline: the connection banner already says so, and a toast on every resume
     // would be noise.
+    return -1;
   }
 }
 
@@ -1715,13 +1717,27 @@ function syncAdapterNote() {
     ? `${adapter.label}：只登记它能公开列举的历史会话，不读取私有转写文件，也不会启动对话。`
     : "";
 }
+// "刷新状态" refreshes what the drawer shows *and* the conversation behind it.
+//
+// It used to re-read only the catalog: the drawer's statuses changed, the transcript
+// did not, and on a page whose event stream had died (a suspended WeChat tab, a tunnel
+// blip) that read as "I pressed refresh and the conversation did not move".
 $("#drawer-refresh").addEventListener("click", async () => {
   const button = $("#drawer-refresh");
   if (button.disabled) return;
   button.disabled = true;
   try {
     await refreshState();
-    toast("状态已刷新");
+    // A selected conversation whose history was never fetched (a cold page, a session
+    // picked while offline) has nothing to merge into, so fetch it when missing.
+    if (model.selectedId && model.historyStatus.get(model.selectedId) !== "loaded") {
+      await ensureHistory(model.selectedId);
+    }
+    nudgeStream();
+    const merged = await catchUpTranscript();
+    if (merged < 0) toast("状态已刷新，但对话没能同步：连接不可用");
+    else if (merged === 0) toast("状态已刷新，对话已是最新");
+    else toast(`状态已刷新，补上 ${merged} 条新内容`);
   } catch (error) {
     toast(`刷新失败：${error.message}`);
   }

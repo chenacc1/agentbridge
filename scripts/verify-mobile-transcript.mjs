@@ -338,6 +338,19 @@ try {
   console.log(`Phase C: ${phaseC ? "GREEN" : "RED"}`);
   if (!phaseC) failed = true;
 
+  // The drawer's refresh used to re-read only the catalog, so a dead stream left the
+  // conversation stale while the button reported success. It now merges the newest
+  // history page and says how much it brought in.
+  await cdp.evaluate(`document.querySelector('#drawer-refresh').click()`);
+  await waitFor(cdp, "document.querySelector('#toast')?.textContent?.length > 0", { label: "the refresh result to be reported" });
+  const refreshToast = await cdp.evaluate("document.querySelector('#toast').textContent");
+  const refreshDone = /状态已刷新，对话已是最新|状态已刷新，补上 \\d+ 条新内容/.test(refreshToast);
+
+  console.log(`\n--- Phase D: 刷新状态 also refreshes the conversation ---`);
+  console.log(`Toast after the click: "${refreshToast}"`);
+  console.log(`Phase D: ${refreshDone ? "GREEN" : "RED"}`);
+  if (!refreshDone) failed = true;
+
   console.log(`\nResult: ${failed ? "RED" : "GREEN - the phone shows every answer in full, progress folded, live and after a reload"}`);
   process.exitCode = failed ? 1 : 0;
 } finally {
