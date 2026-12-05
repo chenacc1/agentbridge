@@ -2,7 +2,7 @@
   "name": "@chenacc/agentbridge",
   "version": "0.2.19",
   "description": "Control local coding agents from a phone through a secure WeChat QR web console.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "repository": {
     "type": "git",

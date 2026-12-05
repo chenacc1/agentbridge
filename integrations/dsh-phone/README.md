@@ -1,7 +1,7 @@
 # @chenacc/dsh-agentbridge
 
 [![npm version](https://img.shields.io/npm/v/@chenacc/dsh-agentbridge?color=2f6f7e)](https://www.npmjs.com/package/@chenacc/dsh-agentbridge)
-[![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
+[![license](https://img.shields.io/badge/license-noncommercial%20%7C%20commercial%20on%20request-orange)](./LICENSE)
 [![stars](https://img.shields.io/github/stars/chenacc1/agentbridge?style=social)](https://github.com/chenacc1/agentbridge/stargazers)
 
 AgentBridge 的 DSH Desktop 集成插件。在某个项目会话里执行 `/phone`，把**屏幕上那一条** live Agent 会话接到手机控制台：手机扫码后可以发消息、审批、切换模型、停止任务，桌面与手机看到同一份事件流。
@@ -140,4 +140,4 @@ pnpm remove @chenacc/dsh-agentbridge
 
 ## 许可证
 
-MIT
+PolyForm Noncommercial License 1.0.0：个人学习、研究、试验、业余项目与教学使用免费；商业用途需要单独授权，请联系 [@chenacc1](https://github.com/chenacc1)。完整条款见仓库根目录的 `LICENSE`。

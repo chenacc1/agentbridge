@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/@chenacc/agentbridge?label=%40chenacc%2Fagentbridge&color=0e5a68)](https://www.npmjs.com/package/@chenacc/agentbridge)
 [![npm downloads](https://img.shields.io/npm/dm/@chenacc/agentbridge?color=0e5a68)](https://www.npmjs.com/package/@chenacc/agentbridge)
 [![DSH plugin](https://img.shields.io/npm/v/@chenacc/dsh-agentbridge?label=DSH%20plugin&color=2f6f7e)](https://www.npmjs.com/package/@chenacc/dsh-agentbridge)
-[![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
+[![license](https://img.shields.io/badge/license-noncommercial%20%7C%20commercial%20on%20request-orange)](./LICENSE)
 [![stars](https://img.shields.io/github/stars/chenacc1/agentbridge?style=social)](https://github.com/chenacc1/agentbridge/stargazers)
 
 **一条命令，把手机变成这台电脑上 Agent 的遥控器。** 微信扫码即用，不用装 App，也不用和电脑连同一个 Wi-Fi。
@@ -503,3 +503,11 @@ pnpm add @chenacc/dsh-agentbridge@latest              # DSH 插件（或直接�
 - 在微信里打开时底部显示一次提示，说明可以用系统浏览器打开，点“知道了”后不再出现。
 
 最稳的做法是**用系统浏览器打开**（微信里点右上角「···」→「在浏览器打开」）。另外临时域名（`*.trycloudflare.com`）在桥重建后会变，换了域名手机必须重新扫码；想要固定地址就要给自己的域名配 Cloudflare 命名隧道。
+
+## 许可证与商业授权
+
+本项目采用 **PolyForm Noncommercial License 1.0.0**：个人学习、研究、试验、业余项目，以及学校与非营利机构的使用免费；**商业用途需要单独授权**（公司内部生产使用、对外提供服务或产品、集成进商业软件、收费咨询与部署等）。
+
+商业授权请联系作者：[@chenacc1](https://github.com/chenacc1)。完整条款见 [LICENSE](./LICENSE)。
+
+Earlier releases published under MIT (bridge <= 0.2.19, plugin <= 0.4.10) stay under MIT for those exact versions — a license change cannot be applied retroactively. 本许可证只约束此后的版本。
