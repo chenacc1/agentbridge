@@ -11,6 +11,10 @@ const model = {
   selectedId: null,
   selectedWorkspaceId: null,
   lastSeq: 0,
+  // When the last event arrived. WeChat's built-in browser freezes a page that goes
+  // to the background without closing it, so the stream can be dead while the page
+  // still looks alive; this is what the watchdog checks.
+  lastEventAt: 0,
   stream: null,
   // The last stream state the browser reported, before the selected session's own
   // desktop liveness is taken into account (see applyConnection).
@@ -407,8 +411,45 @@ function showStaleBanner(kind) {
   connectionWatch.banner = banner;
 }
 
-function toast(message) {
-  const element = $("#toast");
+/**
+ * Say once, in WeChat's browser, why this page may look frozen.
+ *
+ * The page cannot escape WeChat's webview by itself — there is no API for it — but the
+ * reader can, and the advice only helps before the page has been suspended and come
+ * back stuck. Dismissing it sticks, so it is not a recurring nag.
+ */
+const WECHAT_HINT_KEY = "agentbridge:wechat-hint";
+
+function showWechatHint() {
+  if (!/MicroMessenger/i.test(navigator.userAgent)) return;
+  try {
+    if (localStorage.getItem(WECHAT_HINT_KEY) === "dismissed") return;
+  } catch {
+    return; // no storage: showing it on every load would be worse than not showing it
+  }
+  const bar = document.createElement("div");
+  bar.id = "wechat-hint";
+  bar.setAttribute("role", "status");
+  bar.style.cssText = [
+    "position:fixed", "inset:auto 0 0 0", "z-index:9998",
+    "padding:10px 14px", "font:13px/1.5 system-ui,-apple-system,sans-serif",
+    "background:rgba(20,26,34,.92)", "color:#fff", "display:flex", "gap:10px", "align-items:center",
+  ].join(";");
+  const text = document.createElement("span");
+  text.textContent = "在微信里打开可能被挂起、消息同步变慢。点右上角「···」→「在浏览器打开」更稳定。";
+  text.style.flex = "1";
+  const dismiss = document.createElement("button");
+  dismiss.textContent = "知道了";
+  dismiss.style.cssText = "flex:none;padding:4px 10px;border:0;border-radius:6px;background:rgba(255,255,255,.18);color:#fff;font:inherit";
+  dismiss.addEventListener("click", () => {
+    try { localStorage.setItem(WECHAT_HINT_KEY, "dismissed"); } catch { /* private mode */ }
+    bar.remove();
+  });
+  bar.append(text, dismiss);
+  document.body.appendChild(bar);
+}
+
+function toast(message) {  const element = $("#toast");
   element.textContent = message;
   // 设计方案的 toast 常驻 DOM，用 .show 控制 opacity/transform；
   // hidden 属性会让浏览器跳过 .24s 的过渡，所以这里不用它。
@@ -1033,10 +1074,14 @@ function connectEvents() {
   // the transcript used to crawl back in over the tunnel.
   const stream = new EventSource("/api/events");
   model.stream = stream;
-  stream.addEventListener("open", () => setConnection("online", "实时同步"));
+  stream.addEventListener("open", () => {
+    model.lastEventAt = Date.now();
+    setConnection("online", "实时同步");
+  });
   stream.addEventListener("error", () => setConnection("offline", "正在重连"));
   stream.addEventListener("agent-event", (message) => {
     const event = JSON.parse(message.data);
+    model.lastEventAt = Date.now();
     if (event.seq <= model.lastSeq) return;
     model.lastSeq = event.seq;
     // A conversation whose history was fetched before the stream connected is
@@ -1080,6 +1125,61 @@ function connectEvents() {
     else scheduleRender();
   });
 }
+
+/**
+ * Fill the gap left by a frozen page.
+ *
+ * A phone browser that suspends the page (WeChat's does, and iOS does it to any
+ * backgrounded tab) drops the event stream without telling the page. The stream may
+ * reconnect, or may not; either way the newest events are missing until the transcript
+ * is asked for again. Merging the newest history page is idempotent — it dedupes by
+ * event id and inserts by sequence — so it is safe to run on every resume.
+ */
+async function catchUpTranscript() {
+  const sessionId = model.selectedId;
+  if (!sessionId) return;
+  try {
+    const page = await api(`/api/sessions/${encodeURIComponent(sessionId)}/history?limit=${HISTORY_LIMIT}`);
+    const added = mergeHistory(model.events, model.deltaEvents, page.events, model.eventIds);
+    for (const event of page.events ?? []) {
+      if (Number.isFinite(event.seq) && event.seq > model.lastSeq) model.lastSeq = event.seq;
+    }
+    if (!added) return;
+    if (trimEvents(model.events, model.deltaEvents, { keepSessionId: model.selectedId })) {
+      model.eventIds = new Set(model.events.map((event) => event.eventId).filter(Boolean));
+    }
+    scheduleRender();
+  } catch {
+    // Offline: the connection banner already says so, and a toast on every resume
+    // would be noise.
+  }
+}
+
+/** Reconnect the stream unless it is already live. */
+function nudgeStream() {
+  if (model.stream?.readyState === EventSource.OPEN) return;
+  connectEvents();
+}
+
+function resumeAfterSuspension() {
+  if (document.visibilityState !== "visible") return;
+  noteConnectionSuccess();
+  nudgeStream();
+  void catchUpTranscript();
+}
+
+document.addEventListener("visibilitychange", resumeAfterSuspension);
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) resumeAfterSuspension();
+});
+window.addEventListener("focus", () => void catchUpTranscript());
+
+// A page frozen mid-connection comes back with a dead stream but no error event, so
+// silence is the signal: nothing new for a minute while visible means reconnect.
+setInterval(() => {
+  if (document.visibilityState !== "visible") return;
+  if (Date.now() - model.lastEventAt > 60_000) nudgeStream();
+}, 20_000);
 
 $("#composer").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1749,6 +1849,7 @@ async function init() {
   setDrawerOpen(drawerIsPermanent());
   renderState();
   connectEvents();
+  showWechatHint();
 }
 
 init().catch((error) => {
