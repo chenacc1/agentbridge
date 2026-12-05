@@ -177,6 +177,7 @@ export class DshDesktopAdapter {
       answer: true,
       selectModel: true,
       selectPermission: true,
+      phoneApprovals: true,
       streaming: true,
       sameConversation: true,
     };
@@ -271,6 +272,11 @@ export class DshDesktopAdapter {
 
   permissionDirectory(handle) {
     return this.channels.metadata(handle.providerSessionId)?.permissionDirectory ?? null;
+  }
+
+  /** Hand approvals to the phone (or take them back) for this conversation. */
+  async setPhoneApprovals(handle, enabled) {
+    return this.channels.request(handle.providerSessionId, { kind: "set-phone-approvals", enabled: enabled === true });
   }
 
   /** Switch this conversation's permission preset through the phone channel. */

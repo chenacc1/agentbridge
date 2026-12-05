@@ -1244,6 +1244,9 @@ export class PhoneConnections {
     const sessionId = request?.agent?.session?.id;
     const state = sessionId ? this.bySession.get(sessionId) : null;
     if (!state || state.controller.signal.aborted) return "unavailable";
+    // Off unless this conversation opted in: the hook waits for every listener, so
+    // answering here would also make the desktop's own click wait for the phone.
+    if (state.phoneApprovals !== true) return "unavailable";
 
     const approvalId = randomUUID();
     const scope = this.#interactionScope(sessionId);
@@ -1476,6 +1479,12 @@ export class PhoneConnections {
             await this.answerQuestion(state, command);
           } else if (command.kind === "select-permission") {
             await this.selectPermission(state, command);
+          } else if (command.kind === "set-phone-approvals") {
+            // The switch lives on the live channel: it is a "who is watching" decision,
+            // and it goes back to the safe default (desktop owns approvals) when the
+            // channel is rebuilt.
+            state.phoneApprovals = command.enabled === true;
+            await this.reportCommandResult(state, command.requestId, { ok: true, enabled: state.phoneApprovals });
           } else if (command.kind === "create-session") {
             await this.createSession(state, command);
           } else if (command.kind === "answer-approval") {

@@ -759,6 +759,51 @@ function sandboxLabel(sandbox) {
   return sandbox;
 }
 
+/**
+ * The "手机代批" switch.
+ *
+ * Off by default: the desktop window owns approvals, and it must stay that way for
+ * anyone sitting at the machine — the approval hook waits for every listener, so a
+ * phone that also answered would make the desktop's own click wait. Turning it on
+ * means "nobody is here, the phone decides", and the switch goes back to off when the
+ * channel is rebuilt.
+ */
+function renderPhoneApprovals(session, ownsControl) {
+  let button = $("#phone-approvals-toggle");
+  if (!button) {
+    button = document.createElement("button");
+    button.id = "phone-approvals-toggle";
+    button.type = "button";
+    button.className = "secondary-button";
+    const autoApprove = document.querySelector(".auto-approve");
+    if (autoApprove?.parentElement) autoApprove.parentElement.insertBefore(button, autoApprove);
+    else return;
+  }
+  const on = session?.phoneApprovals === true;
+  button.innerHTML = `<i class="dot ${on ? "ok" : ""}"></i><span>手机代批${on ? "：开" : ""}</span>`;
+  button.title = on
+    ? "审批由手机决定；桌面端不参与"
+    : "审批由桌面端决定；打开后由手机代批（适合人不在电脑前）";
+  button.disabled = !ownsControl;
+  button.onclick = async () => {
+    const current = currentSession();
+    if (!current) return;
+    button.disabled = true;
+    try {
+      const result = await api(`/api/sessions/${encodeURIComponent(current.id)}/phone-approvals`, {
+        method: "POST",
+        body: JSON.stringify({ enabled: !on, commandId: commandId() }),
+      });
+      current.phoneApprovals = result.enabled === true;
+      toast(current.phoneApprovals ? "已改为手机代批" : "已交回桌面端审批");
+      renderSession();
+    } catch (error) {
+      toast(error.message);
+      button.disabled = false;
+    }
+  };
+}
+
 function renderModelControl(session, ownsControl) {
   const control = $("#model-control");
   const directory = session.modelDirectory;
@@ -966,6 +1011,7 @@ function renderSession() {
     : session.status === "stopping" ? "停止请求已发出，等 Agent 结束本轮" : "停止当前执行";
   renderModelControl(session, ownsControl);
   renderPermissionControl(session, ownsControl);
+  renderPhoneApprovals(session, ownsControl);
   renderAutoApprove(session);
   // 工具条只在真的有控件时占一行；否则 hero 和对话之间会留一条 44px 的空带。
   const tools = document.querySelector(".session-tools");

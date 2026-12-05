@@ -21,6 +21,7 @@ function publicSession(session) {
     } : null,
     modelDirectory: session.modelDirectory ?? null,
     permissionDirectory: session.permissionDirectory ?? null,
+    phoneApprovals: session.phoneApprovals === true,
     desktopConnected: desktopConnectedView(session),
     autoApprove: autoApproveView(session),
     usage: session.usage ?? { turns: 0, toolCalls: 0 },
@@ -716,6 +717,24 @@ export class SessionManager {
         actor: { type: "user", deviceId: device.id, deviceName: device.deviceName },
       });
       return { selected: result.selected };
+    });
+  }
+
+  /** Hand approvals to the phone, or take them back. Off by default on every session. */
+  async setPhoneApprovals({ sessionId, enabled, commandId, device }) {
+    return this.#idempotent(commandId, async () => {
+      const session = this.#requireSession(sessionId);
+      this.#requireControl(session, device);
+      if (!session.handle || typeof session.adapter.setPhoneApprovals !== "function") {
+        throw Object.assign(new Error("这个会话不支持手机代批"), { statusCode: 501 });
+      }
+      const wanted = enabled === true;
+      const result = await session.adapter.setPhoneApprovals(session.handle, wanted);
+      session.phoneApprovals = result?.enabled === true || wanted;
+      await this.#emit(session, "phone-approvals.changed", { enabled: session.phoneApprovals }, {
+        actor: { type: "user", deviceId: device.id, deviceName: device.deviceName },
+      });
+      return { enabled: session.phoneApprovals };
     });
   }
 
