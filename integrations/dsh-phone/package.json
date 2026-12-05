@@ -1,6 +1,6 @@
 {
   "name": "@chenacc/dsh-agentbridge",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "description": "AgentBridge for DSH Desktop: run /phone in a conversation to pair a phone console with that exact live Agent.",
   "license": "MIT",
   "type": "module",
@@ -10,6 +10,7 @@
   },
   "files": [
     "lib/index.js",
+    "lib/approval-broker.js",
     "cordis.patch.yml",
     "README.md",
     "LICENSE",

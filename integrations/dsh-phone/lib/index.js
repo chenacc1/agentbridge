@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ApprovalBroker } from "./approval-broker.js";
 
 /**
  * The tunnel and path-selection machinery lives in the bridge package, because
@@ -645,7 +646,16 @@ export class PhoneConnections {
     // conversation, not to the channel that tried to carry them.
     this.interactionScopes = new Map();
     this.liveModelSelections = new WeakMap();
+    // Approvals DSH is waiting on. The phone answers out of band, so the question is
+    // parked here until the card comes back — see approval-broker.js.
+    this.approvals = new ApprovalBroker();
+    this.approvalIds = new Map();
     this.ctx.on("session/event", (session, event) => this.captureEvent(session, event));
+    // DSH 0.2.x asks for permission through a waterfall event and waits for a return
+    // value; the desktop window answers through the same event. With no live phone
+    // channel this returns "unavailable" immediately, so the desktop behaves exactly as
+    // it did before this listener existed.
+    this.ctx.on("approval/request", (request) => this.approvalRequest(request));
     this.ctx.on("agent/disposed", ({ agent }) => this.dispose(agent.session.id));
     // A conversation reopened inside the desktop app gets a fresh agent; if the
     // bridge already holds a paired session for it, re-attach without waiting for
@@ -1155,31 +1165,94 @@ export class PhoneConnections {
     }
   }
 
-  async answerApproval(state, command) {
-    const key = `${APPROVAL_PREFIX}${command.dshApprovalId}`;
-    state.answered.add(key);
-    try {
-      const receipt = await this.respond(command.rpcId, {
-        ok: true,
-        value: {
-          sessionId: state.agent.session.id,
-          approvalId: command.dshApprovalId,
-          outcome: command.outcome === "allowed-once" ? "allowed-once" : "rejected",
-        },
-      });
-      if (!receipt?.accepted) {
-        state.answered.delete(key);
-        await this.reportCommandResult(state, command.requestId, {
-          ok: false,
-          error: `DSH Desktop did not accept this decision (${receipt?.reason ?? "unknown"})`,
-        });
-        return;
-      }
-      await this.reportCommandResult(state, command.requestId, { ok: true });
-    } catch (error) {
-      state.answered.delete(key);
-      await this.reportCommandResult(state, command.requestId, { ok: false, error: textFromError(error) });
+  /**
+   * One approval, from DSH's question to the phone's answer.
+   *
+   * Returns what DSH expects back from the hook: `allowed-once` is the only grant,
+   * `rejected` the explicit refusal, `cancelled` when the chance expired or the turn
+   * went away, and `unavailable` when there is no live phone channel to ask through —
+   * in that case the desktop window owns the decision, exactly as before.
+   */
+  async approvalRequest(request) {
+    const sessionId = request?.agent?.session?.id;
+    const state = sessionId ? this.bySession.get(sessionId) : null;
+    if (!state || state.controller.signal.aborted) return "unavailable";
+
+    const approvalId = randomUUID();
+    const scope = this.#interactionScope(sessionId);
+    scope.queue.push({
+      kind: "approval-requested",
+      requestId: approvalId,
+      dshApprovalId: approvalId,
+      toolName: clipped(request?.toolName, 200) || "tool",
+      ...(request?.reason ? { reason: clipped(request.reason, 2_000) } : {}),
+      ...(request?.callId ? { callId: clipped(request.callId, 200) } : {}),
+    });
+    void this.#drainInteractions(state, scope, sessionId);
+
+    const pending = this.approvalIds.get(sessionId) ?? new Set();
+    pending.add(approvalId);
+    this.approvalIds.set(sessionId, pending);
+
+    const outcome = await this.approvals.wait(approvalId, {
+      signal: request?.signal ?? state.controller.signal,
+    });
+
+    pending.delete(approvalId);
+    if (pending.size === 0) this.approvalIds.delete(sessionId);
+
+    // Settle the card so it stops looking answerable, whichever way it ended.
+    const live = this.bySession.get(sessionId);
+    if (live && !live.controller.signal.aborted) {
+      const settle = this.#interactionScope(sessionId);
+      settle.queue.push({ kind: "approval-resolved", requestId: "", dshApprovalId: approvalId, outcome });
+      void this.#drainInteractions(live, settle, sessionId);
     }
+    return outcome;
+  }
+
+  async answerApproval(state, command) {
+    const approvalId = String(command.dshApprovalId ?? "");
+    // The normal path on DSH 0.2.x: the request is parked in the broker, waiting for
+    // this decision to come back over the bridge.
+    if (this.approvals.resolve(approvalId, command.outcome)) {
+      await this.reportCommandResult(state, command.requestId, { ok: true });
+      return;
+    }
+    // A card carried by the older rpc channel (a DSH build that still exposes the
+    // client stream) is answered where it came from, so an upgraded phone still works
+    // against an older desktop.
+    if (command.rpcId) {
+      const key = `${APPROVAL_PREFIX}${approvalId}`;
+      state.answered.add(key);
+      try {
+        const receipt = await this.respond(command.rpcId, {
+          ok: true,
+          value: {
+            sessionId: state.agent.session.id,
+            approvalId,
+            outcome: command.outcome === "allowed-once" ? "allowed-once" : "rejected",
+          },
+        });
+        if (!receipt?.accepted) {
+          state.answered.delete(key);
+          await this.reportCommandResult(state, command.requestId, {
+            ok: false,
+            error: `DSH Desktop did not accept this decision (${receipt?.reason ?? "unknown"})`,
+          });
+          return;
+        }
+        await this.reportCommandResult(state, command.requestId, { ok: true });
+      } catch (error) {
+        state.answered.delete(key);
+        await this.reportCommandResult(state, command.requestId, { ok: false, error: textFromError(error) });
+      }
+      return;
+    }
+    await this.reportCommandResult(state, command.requestId, {
+      ok: false,
+      error: "这张批准卡已经失效：可能已在桌面端处理，或已经超时",
+    });
   }
 
   /** Tear the channel down; the conversation itself lives on (a reconnect reuses it). */
@@ -1189,6 +1262,9 @@ export class PhoneConnections {
     state.controller.abort();
     if (state.eventTimer) clearTimeout(state.eventTimer);
     this.bySession.delete(sessionId);
+    // An approval card outlives the channel that carried it, but the question behind it
+    // does not: leaving it pending would hold the tool call until the broker's timeout.
+    this.#cancelApprovals(sessionId);
   }
 
   /** The desktop let go of the conversation: stop every loop, including reconnect. */
@@ -1199,6 +1275,14 @@ export class PhoneConnections {
     // that would deliver them goes with it.
     this.interactionScopes.delete(sessionId);
     this.close(sessionId);
+  }
+
+  /** Settle every approval this conversation was waiting on as cancelled. */
+  #cancelApprovals(sessionId) {
+    const ids = this.approvalIds.get(sessionId);
+    if (!ids?.size) return;
+    this.approvalIds.delete(sessionId);
+    for (const approvalId of ids) this.approvals.cancel(approvalId);
   }
 
   captureEvent(session, event) {
