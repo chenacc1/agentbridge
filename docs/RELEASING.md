@@ -6,8 +6,8 @@ This repository can be installed directly from a tagged public GitHub release. B
 
 | Package | Version | Tag prefix | Published by |
 |---|---|---|---|
-| `@chenacc/agentbridge` (bridge + CLI) | 0.1.4 | `bridge-v*` | GitHub Actions on tag push, OIDC trusted publishing, SLSA provenance |
-| `@chenacc/dsh-agentbridge` (DSH plugin) | 0.3.3 | `dsh-v*` | same workflow |
+| `@chenacc/agentbridge` (bridge + CLI) | 0.2.16 | `bridge-v*` | GitHub Actions on tag push, OIDC trusted publishing, SLSA provenance |
+| `@chenacc/dsh-agentbridge` (DSH plugin) | 0.4.7 | `dsh-v*` | same workflow |
 
 Pushing `bridge-v0.1.5` publishes the bridge; pushing `dsh-v0.3.4` publishes the plugin. See [`PUBLISHING.md`](./PUBLISHING.md) for the full procedure and the market side of a release.
 
