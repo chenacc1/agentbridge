@@ -5,9 +5,9 @@ param(
   [switch]$CloudflareTunnel,
   [string]$CloudflareNamedTunnel,
   [string]$CloudflareOrigin,
-  # Stop a bridge that DSH Desktop is hosting and start this copy instead. Without it
-  # the script explains the situation and leaves the plugin's bridge alone.
-  [switch]$ForceRestart
+  # Take over a bridge the DSH plugin started (the default now for a remote-mode
+  # launcher). Set this to leave the plugin's bridge alone and only record the choice.
+  [switch]$KeepPluginBridge
 )
 
 $ErrorActionPreference = "Stop"
@@ -274,7 +274,7 @@ function Stop-VerifiedAgentBridge {
     throw "Refusing to stop PID $($listener.Pid): it owns port 8787 but answers no AgentBridge health check."
   }
   if ($listener.HostedByPlugin -and -not $AllowPluginHosted) {
-    throw "Refusing to stop PID $($listener.Pid): DSH Desktop hosts this bridge (auto-start), so killing it only makes the plugin start another one. Close DSH Desktop first, or run this script with -ForceRestart."
+    throw "Refusing to stop PID $($listener.Pid): DSH Desktop hosts this bridge (auto-start), so killing it only makes the plugin start another one. Close DSH Desktop first, or leave -KeepPluginBridge off so this script takes over."
   }
 
   Stop-Process -Id $listener.Pid -ErrorAction Stop
@@ -363,35 +363,44 @@ if (Test-AgentBridgeHealth) {
     exit 0
   }
 
-  # The plugin picks the remote path itself (named, funnel, cloudflare, tailscale,
-  # zerotier). A script cannot talk it into another one, so say which knob does.
+  # A .cmd double-click means "make the phone work over the internet". When DSH
+  # Desktop owns the bridge and it is on the LAN, the only way this script can deliver
+  # that is to take the bridge over: the plugin only picks a remote path when it starts
+  # its own child, and it has no way to be asked from outside.
   $hosting = Get-AgentBridgeListener
-  if ($hosting -and $hosting.HostedByPlugin -and -not $ForceRestart) {
+  if ($hosting -and $hosting.HostedByPlugin) {
     $requestedProvider = if ($CloudflareNamedTunnel) { "named" } elseif ($CloudflareTunnel) { "cloudflare" } elseif ($Tailscale) { "tailscale" } elseif ($ZeroTier) { "zerotier" } else { $null }
-    if ($requestedProvider) {
-      $choiceFile = Set-AgentBridgeRemoteChoice -Provider $requestedProvider
+    if (-not $requestedProvider) {
+      Write-Host "AgentBridge is already running (started by DSH Desktop): $dashboardUrl" -ForegroundColor Green
+      Open-AgentBridgeDashboard
+      exit 0
+    }
+    $choiceFile = Set-AgentBridgeRemoteChoice -Provider $requestedProvider
+    if ($KeepPluginBridge) {
       Write-Host ""
       Write-Host "AgentBridge is running, started by DSH Desktop (PID $($hosting.Pid))." -ForegroundColor Yellow
       Write-Host "  current address: $currentOrigin"
       Write-Host "  saved choice   : $requestedProvider  -> $choiceFile"
       Write-Host ""
-      Write-Host "The DSH plugin owns this bridge and decides its address, so nothing was killed."
-      Write-Host "The choice above is now recorded, and both this script and the plugin read it."
-      Write-Host "To apply it now, do one of these:"
-      Write-Host "  - in DSH Desktop, run /phone again (the plugin restarts the bridge and reads the choice)"
-      Write-Host "  - or restart DSH Desktop"
-      Write-Host ""
-      Write-Host "  To let this script own the bridge instead: quit DSH Desktop, or run with -ForceRestart."
-      exit 3
+      Write-Host "-KeepPluginBridge was given, so nothing was killed. Apply the choice by running"
+      Write-Host "/phone in DSH Desktop, or by restarting DSH Desktop."
+      exit 0
     }
-    Write-Host "AgentBridge is already running (started by DSH Desktop): $dashboardUrl" -ForegroundColor Green
-    Open-AgentBridgeDashboard
-    exit 0
+    Write-Host ""
+    Write-Host "AgentBridge is running under DSH Desktop (PID $($hosting.Pid), address $currentOrigin)."
+    Write-Host "Taking the bridge over so $remoteModeLabel mode can start ..."
+    Write-Host "(the DSH plugin only looks for a public path when it starts its own bridge)"
+    try {
+      Stop-VerifiedAgentBridge -AllowPluginHosted
+    } catch {
+      Write-Error $_.Exception.Message
+      exit 1
+    }
   }
 
   Write-Host "Restarting AgentBridge to change its QR origin from $currentOrigin to $desiredOrigin ..."
   try {
-    Stop-VerifiedAgentBridge -AllowPluginHosted:$ForceRestart
+    Stop-VerifiedAgentBridge -AllowPluginHosted
   } catch {
     Write-Error $_.Exception.Message
     exit 1

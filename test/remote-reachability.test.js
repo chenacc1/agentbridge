@@ -23,16 +23,33 @@ test("an enabled funnel yields the URL it actually publishes", () => {
 
 test("an address that does not answer is reported, not assumed good", async () => {
   const failing = await verifyOriginReachable("https://dead.example", {
+    attempts: 1,
     fetch: async () => { throw new Error("getaddrinfo ENOTFOUND"); },
   });
   assert.equal(failing.ok, false);
   assert.match(failing.reason, /ENOTFOUND/);
 
-  const notOk = await verifyOriginReachable("https://busy.example", { fetch: async () => ({ ok: false, status: 502 }) });
+  const notOk = await verifyOriginReachable("https://busy.example", { attempts: 1, fetch: async () => ({ ok: false, status: 502 }) });
   assert.deepEqual(notOk, { ok: false, reason: "HTTP 502" });
 
   const good = await verifyOriginReachable("https://good.example/", { fetch: async () => ({ ok: true, status: 200 }) });
   assert.equal(good.ok, true);
+});
+
+test("a tunnel that needs a moment is given one before it is rejected", async () => {
+  let attempts = 0;
+  const result = await verifyOriginReachable("https://fresh.trycloudflare.com", {
+    attempts: 3,
+    delayMs: 0,
+    sleep: async () => {},
+    fetch: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("getaddrinfo ENOTFOUND");
+      return { ok: true, status: 200 };
+    },
+  });
+  assert.equal(result.ok, true, "a just-created quick tunnel is not judged on its first second");
+  assert.equal(attempts, 2);
 });
 
 function provider(id, origin) {

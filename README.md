@@ -396,9 +396,9 @@ agentbridge phone --agent deepseek-harness
 
 桥（8787 上那个程序）有两个启动方：仓库里的 `scripts/start-agentbridge.ps1`（快捷方式/.cmd 调它），和 DSH 插件的自动启动。两边都能起，同一时间只该有一个在跑：
 
-- 插件已经起了桥，再双击 .cmd → 脚本不再报“无法确认身份”，而是把你要的模式**记下来**，并告诉你在桌面端重跑 `/phone` 让插件按它重启；
+- 插件已经起了桥，再双击 .cmd → 脚本记下你要的模式并**接管**这个桥（插件只在它自己启动桥时才会去找公网地址，从外部没法让它换），把手机用的地址换成你要的那种；加 `-KeepPluginBridge` 则不接管，只记录选择；
 - 已经有脚本起的桥，DSH 插件启动时 → 插件看到 `health.autostart !== true`，只提示、不抢占；
-- 想把顺序对调 → `start-agentbridge.ps1 -ForceRestart`（会停掉插件的那个桥，之后 DSH 重开时可能再接管）。
+- 接管之后，DSH 重开时插件会发现桥不是它启动的，只记一条日志、不抢占；想让插件重新托管，先退出 DSH 再重开即可。
 
 远程模式（二维码地址走 Tailscale / Cloudflare / ZeroTier / 局域网）不再靠“谁先判断谁赢”，而是记在桥的数据目录下的 `remote.json`：
 

@@ -394,20 +394,35 @@ export function writeRemoteChoice(dataDir, provider) {
 /**
  * Does this address actually answer?
  *
- * Asked from the machine that will encode it in a QR code, with a short timeout: a
- * public tunnel the host cannot reach through is one the phone will not reach either,
- * and falling back to the next path beats handing out a dead link.
+ * Asked from the machine that will encode it in a QR code: a public tunnel the host
+ * cannot reach through is one the phone will not reach either, so a dead path should
+ * lose to a live one instead of becoming the QR code.
+ *
+ * It retries, because a quick tunnel that was just created needs a few seconds before
+ * the public host answers — one 8-second probe used to reject good tunnels and leave
+ * the phone on the LAN.
  */
-export async function verifyOriginReachable(origin, { fetch: doFetch = globalThis.fetch, timeoutMs = 8_000 } = {}) {
+export async function verifyOriginReachable(origin, {
+  fetch: doFetch = globalThis.fetch,
+  timeoutMs = 5_000,
+  attempts = 3,
+  delayMs = 3_000,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
   if (!origin || typeof doFetch !== "function") return { ok: true };
   const url = `${String(origin).trim().replace(/\/$/, "")}/api/health`;
-  try {
-    const response = await doFetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-    if (response?.ok) return { ok: true, status: response.status };
-    return { ok: false, reason: `HTTP ${response?.status ?? "no response"}` };
-  } catch (error) {
-    return { ok: false, reason: error?.message ?? String(error) };
+  let last = { ok: false, reason: "not attempted" };
+  for (let attempt = 0; attempt < Math.max(1, attempts); attempt += 1) {
+    try {
+      const response = await doFetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+      if (response?.ok) return { ok: true, status: response.status };
+      last = { ok: false, reason: `HTTP ${response?.status ?? "no response"}` };
+    } catch (error) {
+      last = { ok: false, reason: error?.message ?? String(error) };
+    }
+    if (attempt < attempts - 1) await sleep(delayMs);
   }
+  return last;
 }
 
 /**
