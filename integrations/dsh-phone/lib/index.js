@@ -578,6 +578,27 @@ export function interactionRecord(envelope, sessionId) {
   return null;
 }
 
+/**
+ * The QR as terminal text, for the /phone result.
+ *
+ * Command output is rendered as plain text, so a markdown image never became a
+ * picture — the reader only ever saw `![AgentBridge 手机二维码](http://…)`. The bridge
+ * serves the same QR as block characters, which survives that rendering. Returns an
+ * empty list when the text form is unavailable: the link below is still usable.
+ */
+async function terminalQr(svgUrl) {
+  const textUrl = String(svgUrl ?? "").replace(/\.svg$/, ".txt");
+  if (!textUrl || textUrl === String(svgUrl ?? "")) return [];
+  try {
+    const response = await fetch(textUrl, { signal: AbortSignal.timeout(2_000) });
+    if (!response.ok) return [];
+    const body = (await response.text()).trim();
+    return body ? [body] : [];
+  } catch {
+    return [];
+  }
+}
+
 function deepFreeze(value) {
   if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
   for (const child of Object.values(value)) deepFreeze(child);
@@ -1616,6 +1637,7 @@ function apply(ctx) {
           kind: "success",
           text: [
             "手机接管二维码已生成（5 分钟内、仅可使用一次）：",
+            ...(await terminalQr(registration.qrImageUrl)),
             `![AgentBridge 手机二维码](${registration.qrImageUrl})`,
             registration.pairing.url,
             `项目：${registration.project.cwd}`,

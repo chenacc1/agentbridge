@@ -489,6 +489,17 @@ export async function createBridge(options = {}) {
         return json(res, 202, dshDesktopChannels.complete(localMatch[1], requestToken(req), String(body.requestId ?? ""), body.result));
       }
 
+      // The same QR as text, so /phone can print it straight into the conversation
+      // instead of leaving a markdown image link that the command output never renders.
+      if (req.method === "GET" && (localMatch = url.pathname.match(/^\/api\/local\/dsh-desktop\/channels\/([^/]+)\/qr\.txt$/))) {
+        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        const asciiTarget = dshQrTargets.get(localMatch[1]);
+        if (!asciiTarget || asciiTarget.expiresAt <= Date.now()) throw Object.assign(new Error("Pairing QR has expired"), { statusCode: 410 });
+        const ascii = await QRCode.toString(asciiTarget.url, { type: "terminal", small: true, errorCorrectionLevel: "M" });
+        res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+        return res.end(ascii);
+      }
+
       if (req.method === "GET" && (localMatch = url.pathname.match(/^\/api\/local\/dsh-desktop\/channels\/([^/]+)\/qr\.svg$/))) {
         if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
         const target = dshQrTargets.get(localMatch[1]);
