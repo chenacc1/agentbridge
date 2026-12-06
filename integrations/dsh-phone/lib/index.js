@@ -1668,7 +1668,9 @@ function apply(ctx) {
           kind: "success",
           text: [
             "手机接管二维码已生成（5 分钟内、仅可使用一次）：",
-            ...(await openQrImage(registration.qrImageUrl).then((line) => (line ? [line] : []))),
+            // The image window is the bridge's job now: it owns the pairing URL and
+            // opens the PNG at register time, so it works even for an older plugin.
+            // Opening it here too was exactly why two identical windows appeared.
             ...(await terminalQr(registration.qrImageUrl)),
             `![AgentBridge 手机二维码](${registration.qrImageUrl})`,
             registration.pairing.url,
