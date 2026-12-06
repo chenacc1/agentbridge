@@ -1008,7 +1008,14 @@ export class PhoneConnections {
    */
   permissionDirectory(agent) {
     const service = permissionServiceOf(this.ctx);
-    const catalog = typeof service?.catalog === "function" ? service.catalog() : [];
+    // `catalog()` is not guaranteed to be an array: a build may return a plain object
+    // keyed by preset name, and calling slice() on that took /phone down entirely.
+    const raw = typeof service?.catalog === "function" ? service.catalog() : [];
+    const catalog = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === "object"
+        ? Object.entries(raw).map(([value, option]) => (option && typeof option === "object" ? { value, ...option } : { value }))
+        : [];
     const current = typeof service?.current === "function" ? service.current(agent.session) : null;
     const options = catalog.slice(0, 12).map((option) => {
       const name = clipped(option?.value, 60);

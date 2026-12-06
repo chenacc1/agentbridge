@@ -1,6 +1,6 @@
 {
   "name": "@chenacc/dsh-agentbridge",
-  "version": "0.4.12",
+  "version": "0.4.13",
   "description": "AgentBridge for DSH Desktop: run /phone in a conversation to pair a phone console with that exact live Agent.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",

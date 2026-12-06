@@ -262,7 +262,12 @@ function Stop-VerifiedAgentBridge {
 
   $listener = Get-AgentBridgeListener
   if (-not $listener) {
-    throw "AgentBridge reports healthy, but its port owner could not be resolved."
+    # The health check answered a moment ago but nothing owns the port now: the bridge
+    # is already gone (it exited while we were looking, or the port query lost a race
+    # with it). Refusing here used to fail the whole launch on a bridge that had
+    # already stopped itself.
+    Write-Host "AgentBridge is no longer listening on port 8787; continuing."
+    return
   }
   # Identity is decided by what the port answers, not by which executable owns it:
   # once the DSH plugin hosts the bridge, the process is `DSH Desktop` running
