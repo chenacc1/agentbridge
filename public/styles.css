@@ -541,6 +541,19 @@ img { max-width: 100%; }
 }
 .permission-native:disabled { opacity: .6; }
 .permission-control small { font-size: 10px; color: var(--ink-3); line-height: 1.5; max-width: 320px; }
+/* 点星标提示：一条跳转链接 + 一个记住的“不用了”，不调用 GitHub 接口。 */
+.star-card {
+  margin: 10px 0 0; padding: 12px 14px; border-radius: 20px;
+  background: rgba(255, 255, 255, .18);
+  box-shadow: inset 0 0 12px rgba(255, 255, 255, .16);
+}
+.star-lede { margin: 0 0 10px; font-size: 12px; line-height: 1.6; color: var(--ink-2); }
+.star-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.star-button { height: 38px; padding: 0 14px; font-size: 12px; text-decoration: none; display: inline-flex; align-items: center; gap: 7px; }
+.star-button svg { width: 14px; height: 14px; }
+.star-dismiss { font-size: 12px; color: var(--ink-3); padding: 6px 8px; }
+.star-dismiss:hover { color: var(--ink); }
+
 .auto-approve { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .auto-approve .secondary-button { height: 44px; padding: 0 18px; font-size: 13px; }
 .auto-approve-pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 46px; background: rgba(0, 168, 132, .14); font: 400 10.5px/1 var(--font); color: #0a6b56; }

@@ -727,6 +727,31 @@ function adapterEntry(adapterId) {
 }
 
 /**
+ * The "star this repo" card.
+ *
+ * A link plus a remembered dismissal, nothing more: the page never calls the GitHub
+ * API and never stars anything on the reader's behalf — that account and that click
+ * belong to the reader. Once dismissed it stays gone on this device.
+ */
+const STAR_DISMISSED_KEY = "agentbridge:star-card-dismissed";
+
+function renderStarCard() {
+  const card = $("#star-card");
+  if (!card) return;
+  let dismissed = false;
+  try {
+    dismissed = localStorage.getItem(STAR_DISMISSED_KEY) === "yes";
+  } catch {
+    dismissed = false;
+  }
+  card.hidden = dismissed;
+  $("#star-dismiss")?.addEventListener("click", () => {
+    try { localStorage.setItem(STAR_DISMISSED_KEY, "yes"); } catch { /* private mode */ }
+    card.hidden = true;
+  });
+}
+
+/**
  * The permission preset in force for this conversation, written by DSH.
  *
  * A preset bundles two knobs — how much of the filesystem the Agent may touch, and
@@ -1968,6 +1993,7 @@ async function init() {
   document.body.classList.add("has-drawer");
   setDrawerOpen(drawerIsPermanent());
   renderState();
+  renderStarCard();
   connectEvents();
   showWechatHint();
 }
