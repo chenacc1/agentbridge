@@ -1054,7 +1054,11 @@ export class PhoneConnections {
     const current = selectionFromAgent(agent);
     try {
       const apiProxy = apiProxyOf(this.ctx);
-      if (typeof apiProxy?.sessions?.models !== "function") return current;
+      // DSH 0.2.x has no client-stream rpc, so the directory comes from the host's own
+      // llm service instead. Returning `current` here (a selection, not a directory)
+      // used to leave the phone with nothing to list: every conversation showed
+      // "还没有模型目录".
+      if (typeof apiProxy?.sessions?.models !== "function") return await this.hostLlmDirectory(current);
       const response = await apiProxy.sessions.models({
         rpcId: randomUUID(),
         payload: { sessionId: agent.session.id },
@@ -1075,6 +1079,41 @@ export class PhoneConnections {
         failures: [{ id: "dsh-model-directory", name: "DSH Desktop", message: textFromError(error) }],
       };
     }
+  }
+
+  /**
+   * The model directory from DSH's own llm service (the 0.2.x path).
+   *
+   * `listProviders()` and `listModels(provider)` are the stable part of that service,
+   * but their result shapes differ between builds (bare ids or objects), so both are
+   * read defensively. A provider that throws is reported as a failure for its own row
+   * instead of taking the whole list down.
+   */
+  async hostLlmDirectory(current) {
+    const llm = this.ctx.llm;
+    if (typeof llm?.listProviders !== "function") {
+      return { current, routable: false, groups: [], failures: [{ id: "dsh-llm", name: "DSH Desktop", message: "这台 DSH 没有可用的模型目录服务" }] };
+    }
+    const idOf = (entry) => String(typeof entry === "string" ? entry : entry?.id ?? entry?.provider ?? "").trim();
+    const nameOf = (entry) => String(typeof entry === "string" ? entry : entry?.name ?? entry?.displayName ?? idOf(entry));
+    const providers = await Promise.resolve(llm.listProviders()).catch(() => []);
+    const groups = [];
+    const failures = [];
+    for (const provider of (Array.isArray(providers) ? providers : []).slice(0, 20)) {
+      const id = idOf(provider);
+      if (!id) continue;
+      try {
+        const listed = await Promise.resolve(llm.listModels(id));
+        const models = (Array.isArray(listed) ? listed : []).slice(0, 200).flatMap((model) => {
+          const modelId = idOf(model);
+          return modelId ? [{ id: modelId, name: nameOf(model) || modelId }] : [];
+        });
+        if (models.length) groups.push({ id, name: nameOf(provider) || id, models });
+      } catch (error) {
+        failures.push({ id, name: nameOf(provider) || id, message: textFromError(error) });
+      }
+    }
+    return { current, routable: groups.length > 0, groups, failures };
   }
 
   async hostModelDirectory(current, sessionError) {
