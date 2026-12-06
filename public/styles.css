@@ -590,6 +590,7 @@ img { max-width: 100%; }
 .picker-option:hover { background: rgba(255, 255, 255, .3); }
 .picker-option[aria-selected="true"] { background: rgba(255, 255, 255, .45); font-weight: 600; }
 .picker-empty { margin: 8px 12px; font-size: 11px; color: var(--ink-3); }
+.picker-more { margin: 8px 12px; font-size: 11px; color: var(--ink-3); }
 .seg { display: flex; gap: 3px; padding: 3px; border-radius: 46px; background: rgba(255, 255, 255, .3); margin-bottom: 8px; }
 .segmented { display: flex; gap: 3px; padding: 3px; border-radius: 46px; background: rgba(255, 255, 255, .3); }
 .segment { position: relative; flex: 1; min-width: 0; }

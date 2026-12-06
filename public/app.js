@@ -2445,7 +2445,16 @@ function renderPickerOptions(name) {
     options.innerHTML = `<p class="picker-empty">没有匹配的选项</p>`;
     return;
   }
-  options.innerHTML = rows.map((entry) => `<button class="picker-option" type="button" role="option" aria-selected="${entry.selected}" data-value="${escapeHtml(entry.value)}">${escapeHtml(entry.label)}</button>`).join("");
+  // A directory with hundreds of models renders as an unreadable wall on a phone, and
+  // the panel is only ~288px tall anyway. Cap the visible rows and say how many are
+  // left: typing in the search box is what this list is for.
+  const LIMIT = 60;
+  const shown = rows.slice(0, LIMIT);
+  const hidden = rows.length - shown.length;
+  options.innerHTML = shown
+    .map((entry) => `<button class="picker-option" type="button" role="option" aria-selected="${entry.selected}" data-value="${escapeHtml(entry.value)}">${escapeHtml(entry.label)}</button>`)
+    .join("")
+    + (hidden > 0 ? `<p class="picker-more">还有 ${hidden} 个，输入关键字筛选</p>` : "");
 }
 
 function togglePicker(name) {
