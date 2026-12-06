@@ -1,7 +1,8 @@
 import http from "node:http";
 import path from "node:path";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, mkdir } from "node:fs/promises";
+import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import QRCode from "qrcode";
 import { loadConfig, isLoopback } from "./config.js";
@@ -63,6 +64,30 @@ function requestToken(req) {
   const authorization = req.headers.authorization;
   if (authorization?.startsWith("Bearer ")) return authorization.slice(7);
   return parseCookies(req.headers.cookie).agentbridge_session ?? null;
+}
+
+/**
+ * Write the pairing QR to disk and open it with the system image viewer.
+ *
+ * The desktop's command result panel is height-capped, so a text QR is clipped there,
+ * and a markdown image is rendered as plain text. A PNG in its own window is the only
+ * rendering that always survives, and the bridge can do it on its own — no cooperation
+ * from the caller needed. Failures are silent: the link in the result still works.
+ */
+async function openPairingImage(url, dataDir) {
+  try {
+    if (process.env.AGENTBRIDGE_NO_QR_WINDOW === "1") return;
+    const file = path.join(dataDir, "phone-qr.png");
+    await mkdir(path.dirname(file), { recursive: true }).catch(() => undefined);
+    await QRCode.toFile(file, url, { type: "png", margin: 2, width: 640, errorCorrectionLevel: "M" });
+    const opener = process.platform === "win32"
+      ? ["cmd", ["/c", "start", "", file]]
+      : process.platform === "darwin" ? ["open", [file]] : ["xdg-open", [file]];
+    const child = spawn(opener[0], opener[1], { detached: true, stdio: "ignore" });
+    child.unref();
+  } catch {
+    // A QR that cannot open a window is not a reason to fail the pairing.
+  }
 }
 
 /** Raw upload body: attachments are binary, so they get their own reader. */
@@ -686,6 +711,10 @@ export async function createBridge(options = {}) {
         }
         currentPairing = pairing.createPairing(config.advertisedOrigin, { targetSessionId: session.id });
         dshQrTargets.set(registration.id, { url: currentPairing.url, expiresAt: currentPairing.expiresAt });
+        // The bridge opens the QR itself instead of relying on the caller: a plugin
+        // that predates the image path would otherwise leave the reader with a QR that
+        // the result panel clips. Best-effort — a headless bridge just skips it.
+        void openPairingImage(currentPairing.url, config.dataDir);
         const address = server.address();
         const localPort = typeof address === "object" && address ? address.port : config.port;
         const qrImageUrl = `http://127.0.0.1:${localPort}/api/local/dsh-desktop/channels/${registration.id}/qr.svg`;
