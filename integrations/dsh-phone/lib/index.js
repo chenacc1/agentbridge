@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -576,6 +577,36 @@ export function interactionRecord(envelope, sessionId) {
     };
   }
   return null;
+}
+
+/**
+ * Save the QR as a PNG and open it in the system image viewer.
+ *
+ * The result panel is height-capped, so a 16-line text code is clipped and cannot be
+ * scanned. A picture opens at full size in its own window. Returns a line for the
+ * result, or null on any failure — the text QR and the link remain usable.
+ */
+async function openQrImage(svgUrl) {
+  const pngUrl = String(svgUrl ?? "").replace(/\.svg$/, ".png");
+  if (!pngUrl || pngUrl === String(svgUrl ?? "")) return null;
+  try {
+    const response = await fetch(pngUrl, { signal: AbortSignal.timeout(3_000) });
+    if (!response.ok) return null;
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length < 100) return null;
+    const dir = bridgeDataDir();
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "phone-qr.png");
+    writeFileSync(file, bytes);
+    const opener = process.platform === "win32"
+      ? ["cmd", ["/c", "start", "", file]]
+      : process.platform === "darwin" ? ["open", [file]] : ["xdg-open", [file]];
+    const child = spawn(opener[0], opener[1], { detached: true, stdio: "ignore" });
+    child.unref();
+    return `二维码图片已打开：${file}`;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1637,6 +1668,7 @@ function apply(ctx) {
           kind: "success",
           text: [
             "手机接管二维码已生成（5 分钟内、仅可使用一次）：",
+            ...(await openQrImage(registration.qrImageUrl).then((line) => (line ? [line] : []))),
             ...(await terminalQr(registration.qrImageUrl)),
             `![AgentBridge 手机二维码](${registration.qrImageUrl})`,
             registration.pairing.url,

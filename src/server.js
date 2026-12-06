@@ -489,6 +489,18 @@ export async function createBridge(options = {}) {
         return json(res, 202, dshDesktopChannels.complete(localMatch[1], requestToken(req), String(body.requestId ?? ""), body.result));
       }
 
+      // A PNG of the same QR. The text version above is fine for a terminal, but the
+      // desktop's result panel is height-capped, so a 16-line code gets clipped and
+      // cannot be scanned. The plugin saves this file and opens it in the image viewer.
+      if (req.method === "GET" && (localMatch = url.pathname.match(/^\/api\/local\/dsh-desktop\/channels\/([^/]+)\/qr\.png$/))) {
+        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        const pngTarget = dshQrTargets.get(localMatch[1]);
+        if (!pngTarget || pngTarget.expiresAt <= Date.now()) throw Object.assign(new Error("Pairing QR has expired"), { statusCode: 410 });
+        const png = await QRCode.toBuffer(pngTarget.url, { type: "png", margin: 2, width: 640, errorCorrectionLevel: "M" });
+        res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" });
+        return res.end(png);
+      }
+
       // The same QR as text, so /phone can print it straight into the conversation
       // instead of leaving a markdown image link that the command output never renders.
       if (req.method === "GET" && (localMatch = url.pathname.match(/^\/api\/local\/dsh-desktop\/channels\/([^/]+)\/qr\.txt$/))) {
