@@ -1101,17 +1101,20 @@ export class PhoneConnections {
     if (typeof llm?.listProviders !== "function") {
       return { current, routable: false, groups: [], failures: [{ id: "dsh-llm", name: "DSH Desktop", message: "这台 DSH 没有可用的模型目录服务" }] };
     }
-    const idOf = (entry) => String(typeof entry === "string" ? entry : entry?.id ?? entry?.provider ?? "").trim();
-    const nameOf = (entry) => String(typeof entry === "string" ? entry : entry?.name ?? entry?.displayName ?? idOf(entry));
+    const clean = (value, limit) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
+    // A model entry occasionally carries a serialized blob in its name; rendered as an
+    // option label that becomes a wall of unreadable text, so every label is clamped.
+    const idOf = (entry) => clean(typeof entry === "string" ? entry : entry?.id ?? entry?.provider, 120);
+    const nameOf = (entry) => clean(typeof entry === "string" ? entry : entry?.name ?? entry?.displayName ?? idOf(entry), 60) || idOf(entry);
     const providers = await Promise.resolve(llm.listProviders()).catch(() => []);
     const groups = [];
     const failures = [];
-    for (const provider of (Array.isArray(providers) ? providers : []).slice(0, 20)) {
+    for (const provider of (Array.isArray(providers) ? providers : []).slice(0, 12)) {
       const id = idOf(provider);
       if (!id) continue;
       try {
         const listed = await Promise.resolve(llm.listModels(id));
-        const models = (Array.isArray(listed) ? listed : []).slice(0, 200).flatMap((model) => {
+        const models = (Array.isArray(listed) ? listed : []).slice(0, 60).flatMap((model) => {
           const modelId = idOf(model);
           return modelId ? [{ id: modelId, name: nameOf(model) || modelId }] : [];
         });
