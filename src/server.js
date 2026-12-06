@@ -495,7 +495,10 @@ export async function createBridge(options = {}) {
         if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
         const asciiTarget = dshQrTargets.get(localMatch[1]);
         if (!asciiTarget || asciiTarget.expiresAt <= Date.now()) throw Object.assign(new Error("Pairing QR has expired"), { statusCode: 410 });
-        const ascii = await QRCode.toString(asciiTarget.url, { type: "terminal", small: true, errorCorrectionLevel: "M" });
+        // "utf8" renders with block characters and no ANSI escapes. The terminal
+        // renderer wraps every row in colour codes, and the desktop panel prints the
+        // command output literally — the reader saw `[47m[30m` inside the QR.
+        const ascii = await QRCode.toString(asciiTarget.url, { type: "utf8", margin: 2, small: true, errorCorrectionLevel: "M" });
         res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
         return res.end(ascii);
       }
