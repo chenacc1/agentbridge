@@ -2582,7 +2582,15 @@ window.addEventListener("resize", repositionOpenPopovers);
 window.addEventListener("orientationchange", repositionOpenPopovers);
 // Capture phase: the transcript scrolls inside a container, and the panel should follow
 // its trigger instead of drifting away from it.
-window.addEventListener("scroll", repositionOpenPopovers, { passive: true, capture: true });
+//
+// A scroll that happens *inside* an open popover is the reader scrolling the model
+// list, not the page moving underneath it. Repositioning on that event moved the panel
+// mid-gesture, which is why the long list refused to scroll at all.
+window.addEventListener("scroll", (event) => {
+  const target = event.target;
+  if (target instanceof Element && target.closest(".picker-panel, .glass-popover")) return;
+  repositionOpenPopovers();
+}, { passive: true, capture: true });
 
 // ---- 快捷导航（置顶 ⇧ / 置底 ⇩）：悬浮在视口右侧，始终可点 ----
 // 谁在滚要分情况：宽屏上 #event-log 自己有 max-height，是日志在滚；手机上
