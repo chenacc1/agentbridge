@@ -297,7 +297,11 @@ export class Notifier {
   /** Keep the last outcome so the console can say why nothing arrived. */
   #remember(kind, result) {
     this.#lastResult = { kind, at: new Date(this.#now()).toISOString(), ...result };
-    if (!result.sent && kind !== "notify.test") {
+    // Only a delivery that was attempted and failed counts as a failure. Muted,
+    // disabled and rate-limited are deliberate outcomes; counting them made the
+    // health figure look like a broken webhook whenever the phone was silenced.
+    const attempted = !["disabled", "muted", "rate-limited"].includes(result.reason);
+    if (!result.sent && attempted && kind !== "notify.test") {
       this.#failures += 1;
     }
     return result;

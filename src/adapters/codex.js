@@ -206,33 +206,44 @@ export class CodexAdapter {
 
   async start(context) {
     const handle = await this.#connect(context);
-    const result = await this.#request(handle, "thread/start", {
-      cwd: context.cwd,
-      approvalPolicy: "on-request",
-      approvalsReviewer: "user",
-      sandbox: "workspace-write",
-      personality: "pragmatic",
-    });
-    handle.providerSessionId = result?.thread?.id;
-    if (!handle.providerSessionId) throw new Error("Codex did not return a thread id");
-    await this.#loadModelDirectory(handle);
-    this.#handles.set(handle.providerSessionId, handle);
-    return handle;
+    try {
+      const result = await this.#request(handle, "thread/start", {
+        cwd: context.cwd,
+        approvalPolicy: "on-request",
+        approvalsReviewer: "user",
+        sandbox: "workspace-write",
+        personality: "pragmatic",
+      });
+      handle.providerSessionId = result?.thread?.id;
+      if (!handle.providerSessionId) throw new Error("Codex did not return a thread id");
+      await this.#loadModelDirectory(handle);
+      this.#handles.set(handle.providerSessionId, handle);
+      return handle;
+    } catch (error) {
+      // A failed create must not leave an app-server child behind.
+      await this.dispose(handle);
+      throw error;
+    }
   }
 
   async attach(context, providerSessionId) {
     const handle = await this.#connect(context);
-    const result = await this.#request(handle, "thread/resume", {
-      threadId: providerSessionId,
-      cwd: context.cwd,
-      approvalPolicy: "on-request",
-      approvalsReviewer: "user",
-      sandbox: "workspace-write",
-    });
-    handle.providerSessionId = result?.thread?.id ?? providerSessionId;
-    await this.#loadModelDirectory(handle);
-    this.#handles.set(handle.providerSessionId, handle);
-    return handle;
+    try {
+      const result = await this.#request(handle, "thread/resume", {
+        threadId: providerSessionId,
+        cwd: context.cwd,
+        approvalPolicy: "on-request",
+        approvalsReviewer: "user",
+        sandbox: "workspace-write",
+      });
+      handle.providerSessionId = result?.thread?.id ?? providerSessionId;
+      await this.#loadModelDirectory(handle);
+      this.#handles.set(handle.providerSessionId, handle);
+      return handle;
+    } catch (error) {
+      await this.dispose(handle);
+      throw error;
+    }
   }
 
   async #connect(context) {
@@ -278,13 +289,21 @@ export class CodexAdapter {
       child.once("spawn", resolve);
       child.once("error", reject);
     });
-    await this.#request(handle, "initialize", {
-      clientInfo: { name: "agentbridge", title: "AgentBridge", version: "0.1.0" },
-    });
-    this.#notify(handle, "initialized", {});
+    try {
+      await this.#request(handle, "initialize", {
+        clientInfo: { name: "agentbridge", title: "AgentBridge", version: "0.1.0" },
+      });
+      this.#notify(handle, "initialized", {});
+    } catch (error) {
+      // initialize failed: the app-server child would otherwise outlive the failed
+      // create/attach and keep its pipes and memory.
+      handle.closed = true;
+      handle.emit = null;
+      try { child.kill(); } catch { /* already gone */ }
+      throw error;
+    }
     return handle;
   }
-
   async send(handle, { text, attachments = [], emit, commandId }) {
     if (handle.closed) throw Object.assign(new Error("Codex app-server is not running"), { statusCode: 409 });
     handle.emit = emit;

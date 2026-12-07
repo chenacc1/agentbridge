@@ -174,6 +174,10 @@ export class ClaudeAdapter {
       approvals: new Map(),
       guardTimer: null,
       closed: false,
+      // A stop kills the CLI, which looks exactly like a crash from the outside.
+      // This flag is what lets the turn be reported as "cancelled by the user"
+      // instead of "failed", matching Echo and DSH Desktop.
+      stoppedByUser: false,
     };
     this.#runs.set(handle.providerSessionId, run);
 
@@ -276,6 +280,12 @@ export class ClaudeAdapter {
     this.#runs.delete(handle.providerSessionId);
     run.closed = true;
 
+    // The person asked for this, so it is a stop, not a crash — checked before the
+    // timeout/exit branches because a kill can surface as either.
+    if (run.stoppedByUser) {
+      await emit("turn.cancelled", { reason: { kind: "user" } }, { turnId });
+      return;
+    }
     if (outcome.timedOut) {
       child.kill();
       await emit("turn.failed", {
@@ -306,6 +316,7 @@ export class ClaudeAdapter {
   async stop(handle) {
     const run = this.#runs.get(handle.providerSessionId);
     if (!run) return false;
+    run.stoppedByUser = true;
     if (run.guardTimer) clearTimeout(run.guardTimer);
     run.closed = true;
     run.child.kill();

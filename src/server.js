@@ -634,7 +634,8 @@ export async function createBridge(options = {}) {
         // The DSH-side integration is a copy inside the DSH profile; a stale copy is
         // the classic "I changed it but nothing happened" trap, so the bridge records
         // what it was told and says so out loud.
-        const integrationVersion = Number.isSafeInteger(body.integrationVersion) ? body.integrationVersion : 0;        const registration = dshDesktopChannels.register({
+        const integrationVersion = Number.isSafeInteger(body.integrationVersion) ? body.integrationVersion : 0;
+        const registration = dshDesktopChannels.register({
           providerSessionId,
           cwd: project.cwd,
           title,
@@ -901,6 +902,10 @@ export async function createBridge(options = {}) {
       // It touches exactly one thing (the `muted` flag) and persists it, so the state
       // survives a restart and a double-clicked launcher.
       if (req.method === "POST" && url.pathname === "/api/notifications") {
+        // This route is handled before the shared POST guard below, so it needs the
+        // same-origin check explicitly: without it any page on this machine could
+        // mute the phone's notifications.
+        requireSameOrigin(req);
         const body = await readJson(req);
         if (typeof body.muted !== "boolean") throw Object.assign(new Error("muted must be true or false"), { statusCode: 400 });
         const muted = notifier.setMuted(body.muted);
@@ -1039,7 +1044,12 @@ export async function createBridge(options = {}) {
       if (req.method === "GET" && (match = url.pathname.match(/^\/api\/attachments\/([^/]+)$/))) {
         const entry = attachments.get(decodeURIComponent(match[1]));
         if (!entry) throw Object.assign(new Error("Attachment not found"), { statusCode: 404 });
-        const file = await attachments.read(entry.id);
+        let file = null;
+        try {
+          file = await attachments.read(entry.id);
+        } catch (error) {
+          if (error?.code !== "ENOENT") throw error;
+        }
         if (!file) throw Object.assign(new Error("Attachment file is missing"), { statusCode: 404 });
         res.writeHead(200, {
           "content-type": entry.mimeType || "application/octet-stream",

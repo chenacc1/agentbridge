@@ -123,6 +123,14 @@ export class ConversationCatalog {
     const merged = [];
     const providerIds = new Set();
     let changed = false;
+    // Discovery can walk hundreds of provider conversations; a linear scan per item
+    // made "sync history" quadratic. Index the current records once instead.
+    const byProvider = new Map();
+    for (const record of this.#items.values()) {
+      if (record.providerConversationId) {
+        byProvider.set(`${record.adapterId}\u0000${record.providerConversationId}`, record);
+      }
+    }
 
     for (const conversation of conversations) {
       const providerConversationId = typeof conversation?.providerConversationId === "string"
@@ -130,9 +138,7 @@ export class ConversationCatalog {
         : "";
       if (!providerConversationId || providerIds.has(providerConversationId)) continue;
       providerIds.add(providerConversationId);
-      const existing = [...this.#items.values()].find((record) => (
-        record.adapterId === adapterId && record.providerConversationId === providerConversationId
-      ));
+      const existing = byProvider.get(`${adapterId}\u0000${providerConversationId}`);
       const timestamp = this.now();
       const title = String(conversation.title || "Agent conversation").slice(0, 100);
       const discoveredLastActiveAt = validTimestamp(conversation.lastActiveAt, existing?.lastActiveAt ?? timestamp);
@@ -155,6 +161,7 @@ export class ConversationCatalog {
           updatedAt: timestamp,
         });
         this.#items.set(record.id, record);
+        byProvider.set(`${adapterId}\u0000${providerConversationId}`, record);
         createdIds.push(record.id);
         merged.push(copy(record));
         changed = true;
@@ -184,6 +191,7 @@ export class ConversationCatalog {
         updatedAt: timestamp,
       });
       this.#items.set(record.id, record);
+      byProvider.set(`${adapterId}\u0000${providerConversationId}`, record);
       updatedIds.push(record.id);
       merged.push(copy(record));
       changed = true;

@@ -1448,6 +1448,19 @@ export class PhoneConnections {
     this.close(sessionId);
   }
 
+  /**
+   * Stop every conversation this instance is driving.
+   *
+   * `poll` is an endless loop by design (it is the phone command channel), so an
+   * instance whose host is gone keeps a timer alive forever. The plugin uses this
+   * when it is unloaded; tests use it so the runner can exit.
+   */
+  disposeAll() {
+    const sessionIds = new Set([...this.lifetimes.keys(), ...this.bySession.keys()]);
+    for (const sessionId of sessionIds) this.dispose(sessionId);
+    this.interactionScopes.clear();
+  }
+
   /** Settle every approval this conversation was waiting on as cancelled. */
   #cancelApprovals(sessionId) {
     const ids = this.approvalIds.get(sessionId);
@@ -1714,6 +1727,7 @@ function apply(ctx) {
         ctx.logger?.warn?.(`[agentbridge-dsh-phone] restore of known conversations failed: ${textFromError(error)}`);
       });
     });
+  return { connections };
 }
 
 export { apply, inject, name };

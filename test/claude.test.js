@@ -374,3 +374,31 @@ test("an unanswered Claude prompt is denied instead of hanging the turn", async 
   assert.equal(events.at(-1).kind, "turn.completed");
 });
 
+// A stop kills the CLI, and a killed CLI looks like a crash. The phone must still
+// be told that the turn was cancelled on purpose, matching Echo and DSH Desktop,
+// instead of painting the session red with "执行异常".
+test("Claude adapter reports a user stop as a cancelled turn, not a failure", async () => {
+  const child = new FakeChild();
+  const adapter = new ClaudeAdapter({
+    model: "sonnet",
+    firstOutputTimeoutMs: 500,
+    spawn: () => child,
+  });
+  const handle = await adapter.attach({ cwd: process.cwd() }, "00000000-0000-4000-8000-000000000040");
+  const events = [];
+  const sending = adapter.send(handle, {
+    text: "hello",
+    emit: async (kind, payload) => events.push({ kind, payload }),
+  });
+
+  await sleep(10);
+  const stopped = await adapter.stop(handle);
+  assert.equal(stopped, true);
+  await sending;
+
+  assert.equal(child.killed, true);
+  assert.equal(events.at(-1).kind, "turn.cancelled");
+  assert.equal(events.at(-1).payload.reason.kind, "user");
+  assert.equal(events.some((event) => event.kind === "turn.failed"), false);
+});
+

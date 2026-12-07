@@ -6,8 +6,9 @@ import { DeepSeekHarnessAdapter, acpUpdateToEvent } from "../src/adapters/deepse
 import { ZCodeNativeAdapter } from "../src/adapters/zcode-native.js";
 
 class FakeAcpChild extends EventEmitter {
-  constructor() {
+  constructor({ promptDelayMs = 0 } = {}) {
     super();
+    this.promptDelayMs = promptDelayMs;
     this.frames = [];
     this.stdout = new PassThrough();
     this.stderr = new PassThrough();
@@ -45,25 +46,29 @@ class FakeAcpChild extends EventEmitter {
       return;
     }
     if (message.method === "session/prompt") {
-      this.#write({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId: message.params.sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Harness OK" } },
-        },
-      });
-      this.#write({
-        jsonrpc: "2.0",
-        id: "permission-request-1",
-        method: "session/request_permission",
-        params: {
-          sessionId: message.params.sessionId,
-          toolCall: { toolCallId: "tool-1", title: "write file", kind: "edit" },
-          options: [{ optionId: "allow-once", kind: "allow_once", name: "Allow once" }],
-        },
-      });
-      this.#write({ jsonrpc: "2.0", id: message.id, result: { stopReason: "end_turn" } });
+      const respond = () => {
+        this.#write({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: message.params.sessionId,
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Harness OK" } },
+          },
+        });
+        this.#write({
+          jsonrpc: "2.0",
+          id: "permission-request-1",
+          method: "session/request_permission",
+          params: {
+            sessionId: message.params.sessionId,
+            toolCall: { toolCallId: "tool-1", title: "write file", kind: "edit" },
+            options: [{ optionId: "allow-once", kind: "allow_once", name: "Allow once" }],
+          },
+        });
+        this.#write({ jsonrpc: "2.0", id: message.id, result: { stopReason: "end_turn" } });
+      };
+      if (this.promptDelayMs > 0) setTimeout(respond, this.promptDelayMs);
+      else respond();
     }
   }
 }
@@ -104,6 +109,25 @@ test("DeepSeek Harness adapter speaks ACP, maps committed messages, and returns 
   await adapter.resolveApproval(handle, approval, "approve");
   const decision = child.frames.at(-1);
   assert.deepEqual(decision.result, { outcome: { outcome: "selected", optionId: "allow-once" } });
+});
+
+// ACP answers `session/prompt` when the turn ends, so a normal turn can easily
+// outlive the short timeout used for initialize/session setup. The prompt must not
+// be turned into a failure just because the model is still working.
+test("a long ACP prompt is not killed by the generic request timeout", async () => {
+  const adapter = new DeepSeekHarnessAdapter({
+    probe: async () => ({ available: true, version: "test" }),
+    requestTimeoutMs: 10,
+    spawnProcess: () => new FakeAcpChild({ promptDelayMs: 40 }),
+  });
+  const handle = await adapter.start({ cwd: "D:\\work" });
+  const events = [];
+  await adapter.send(handle, {
+    text: "a slow turn",
+    emit: async (kind, payload) => events.push({ kind, payload }),
+  });
+  assert.equal(events.some((event) => event.kind === "turn.failed"), false);
+  assert.equal(events.at(-1)?.kind, "turn.completed");
 });
 
 test("ACP update mapper exposes standard text and tool semantics", () => {

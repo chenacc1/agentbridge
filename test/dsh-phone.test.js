@@ -5,6 +5,24 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PhoneConnections, apply, interactionRecord } from "../integrations/dsh-phone/lib/index.js";
 
+// `apply` starts a command-poll loop per conversation; a loop keeps a timer alive
+// forever, which is exactly what the plugin wants in a desktop and what a test
+// runner must not inherit. Track every instance and stop them when the file ends.
+const startedConnections = [];
+function trackedConnections(...args) {
+  const connections = new PhoneConnections(...args);
+  startedConnections.push(connections);
+  return connections;
+}
+function trackedApply(context) {
+  const result = apply(context);
+  if (result?.connections) startedConnections.push(result.connections);
+  return result;
+}
+test.after(() => {
+  for (const connections of startedConnections) connections.disposeAll?.();
+});
+
 test("/phone reads the live DSH model directory even when agent.options omits provider and model", async (t) => {
   let command;
   let disposed;
@@ -25,7 +43,7 @@ test("/phone reads the live DSH model directory even when agent.options omits pr
   };
   t.after(() => { globalThis.fetch = originalFetch; });
 
-  apply({
+  trackedApply({
     on(name, listener) {
       if (name === "agent/disposed") disposed = listener;
     },
@@ -104,7 +122,7 @@ test("/phone falls back to the host catalog and switches the held live agent whe
     rpcId,
     result: { ok: false, error: { code: "session-not-found", message: "live UI session is not in the API registry", details: {} } },
   });
-  apply({
+  trackedApply({
     on(name, listener) {
       if (name === "agent/disposed") disposed = listener;
     },
@@ -269,7 +287,7 @@ test("/phone relays a DSH question and approval to AgentBridge and answers them"
   t.after(() => { globalThis.fetch = originalFetch; });
   let polled = false;
 
-  apply({
+  trackedApply({
     on(name, listener) {
       if (name === "agent/disposed") disposed = listener;
     },
@@ -392,7 +410,7 @@ test("a create-session command opens a real DSH conversation and registers it ag
   };
   t.after(() => { globalThis.fetch = originalFetch; });
 
-  apply({
+  trackedApply({
     on(name, listener) {
       if (name === "agent/disposed") disposed = listener;
     },
@@ -473,7 +491,7 @@ test("a create-session command reports why the desktop build cannot create rathe
   };
   t.after(() => { globalThis.fetch = originalFetch; });
 
-  apply({
+  trackedApply({
     on(name, listener) { if (name === "agent/disposed") disposed = listener; },
     commands: { register(value) { command = value; } },
     apiProxy: { sessions: { async models({ rpcId }) { return { rpcId, result: { ok: true, value: { current: null, groups: [], failures: [] } } }; } } },
@@ -516,7 +534,7 @@ test("a bridge that forgot the channel makes the integration re-register instead
   };
   t.after(() => { globalThis.fetch = originalFetch; });
 
-  apply({
+  trackedApply({
     on(name, listener) { if (name === "agent/disposed") disposed = listener; },
     commands: { register(value) { command = value; } },
     apiProxy: { sessions: { async models({ rpcId }) { return { rpcId, result: { ok: true, value: { current: { provider: "ds", model: "ds-chat" }, routable: true, groups: [], failures: [] } } }; } } },
@@ -574,7 +592,7 @@ test("a bridge that stays down for a while is still reconnected, without a /phon
   };
   t.after(() => { globalThis.fetch = originalFetch; });
 
-  const connections = new PhoneConnections({
+  const connections = trackedConnections({
     on() {},
     commands: { register() {} },
     apiProxy: { sessions: { async models({ rpcId }) { return { rpcId, result: { ok: true, value: { current: { provider: "ds", model: "ds-chat" }, routable: true, groups: [], failures: [] } } }; } } },
@@ -622,7 +640,7 @@ test("an oversized event is shrunken so the batch the bridge refuses never happe
   };
   t.after(() => { globalThis.fetch = originalFetch; });
 
-  const connections = new PhoneConnections({
+  const connections = trackedConnections({
     on(name, listener) { if (name === "session/event") eventListener = listener; },
     commands: { register() {} },
     apiProxy: { sessions: { async models({ rpcId }) { return { rpcId, result: { ok: true, value: { current: { provider: "ds", model: "ds-chat" }, routable: true, groups: [], failures: [] } } }; } } },
@@ -676,7 +694,7 @@ test("a question card that fails to post is retried instead of dropped", async (
   };
   t.after(() => { globalThis.fetch = originalFetch; });
 
-  const connections = new PhoneConnections({
+  const connections = trackedConnections({
     on() {},
     commands: { register() {} },
     apiProxy: {
@@ -726,7 +744,7 @@ test("/phone tells the user how to start the bridge when nothing is listening", 
   });
 
   let command;
-  apply({
+  trackedApply({
     on() {},
     commands: { register(value) { command = value; } },
     apiProxy: { sessions: { async models() { throw new Error("unused"); } } },
@@ -753,7 +771,7 @@ test("/phone keeps the raw error when the bridge is up but rejects the request",
   t.after(() => { globalThis.fetch = originalFetch; });
 
   let command;
-  apply({
+  trackedApply({
     on() {},
     commands: { register(value) { command = value; } },
     apiProxy: { sessions: { async models() { throw new Error("unused"); } } },
@@ -808,7 +826,7 @@ setTimeout(() => process.exit(0), 20_000).unref();
   });
 
   // Loading the plugin is the whole trigger: no /phone, no user action.
-  apply({
+  trackedApply({
     on() {},
     commands: { register() {} },
     apiProxy: { sessions: { async models() { throw new Error("unused"); } } },
@@ -858,7 +876,7 @@ test("a desktop restart re-attaches only the conversations the phone already pai
 
   const paired = { session: { id: "dsh-restore-session", header: { cwd: "D:\\work", title: "Paired before the update" } }, options: {} };
   const unpaired = { session: { id: "dsh-never-paired-session", header: { cwd: "D:\\work", title: "Never paired" } }, options: {} };
-  const connections = new PhoneConnections({
+  const connections = trackedConnections({
     on() {},
     apiProxy: {
       sessions: {
@@ -919,7 +937,7 @@ test("opening a paired conversation later re-attaches it as it is created", asyn
 
   let created;
   const agent = { session: { id: "dsh-late-open-session", header: { cwd: "D:\\work", title: "Opened after the update" } }, options: {} };
-  const connections = new PhoneConnections({
+  const connections = trackedConnections({
     on(name, listener) {
       if (name === "agent/created") created = listener;
     },

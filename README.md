@@ -30,7 +30,7 @@ npx @chenacc/agentbridge        # 起桥并直接打印二维码
 
 默认走 Cloudflare 隧道：手机用流量、在外地都能打开；隧道对外开放，因此自动带一道访问密钥门禁。
 
-**当前版本：** 桥 `@chenacc/agentbridge` **0.2.1** · DSH 插件 `@chenacc/dsh-agentbridge` **0.4.1**（两个包各自发布，见文末「版本与发布」）。
+**当前版本：** 桥 `@chenacc/agentbridge` **0.2.29** · DSH 插件 `@chenacc/dsh-agentbridge` **0.4.18**（两个包各自发布，见文末「版本与发布」）。
 
 ## 它是怎么工作的
 
@@ -450,7 +450,7 @@ agentbridge phone --agent deepseek-harness
 
 ```powershell
 npm run check           # 语法检查（38 个文件）
-npm test                # 单元与集成测试（当前 240 项全部通过）
+npm test                # 单元与集成测试（当前全部通过）
 npm run verify:release  # 插件发布验收（17 项：registry / tarball / 可导入性）
 npm run verify:remote   # 端到端验证 Cloudflare 远程链路，需要 cloudflared 与网络
 npm run verify:mobile   # 可选：真实浏览器端到端，需要 Chrome 或 Edge
@@ -464,8 +464,8 @@ npm run verify:mobile   # 可选：真实浏览器端到端，需要 Chrome 或 
 
 | 包 | 当前版本 | tag 前缀 | 装到哪 |
 |---|---|---|---|
-| `@chenacc/agentbridge` | `0.2.0` | `bridge-v*` | 全局命令 / `npx` / 插件依赖 |
-| `@chenacc/dsh-agentbridge` | `0.4.0` | `dsh-v*` | DSH Desktop 的 profile |
+| `@chenacc/agentbridge` | `0.2.29` | `bridge-v*` | 全局命令 / `npx` / 插件依赖 |
+| `@chenacc/dsh-agentbridge` | `0.4.18` | `dsh-v*` | DSH Desktop 的 profile |
 
 最近的阶段性变化：
 

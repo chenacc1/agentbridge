@@ -636,7 +636,16 @@ export class SessionManager {
       }
       const image = /^image\/(png|jpe?g|webp|gif)$/i.test(entry.mimeType);
       const inline = image && entry.bytes <= 5 * 1024 * 1024;
-      const file = inline ? await this.attachments.read(id) : null;
+      let file = null;
+      if (inline) {
+        try {
+          file = await this.attachments.read(id);
+        } catch (error) {
+          // The catalog entry survived but its bytes did not (manual cleanup, a
+          // half-restored data directory). That is "gone", not "server broke".
+          if (error?.code !== "ENOENT") throw error;
+        }
+      }
       if (inline && !file) throw Object.assign(new Error("附件文件已丢失"), { statusCode: 404 });
       resolved.push({
         id: entry.id,

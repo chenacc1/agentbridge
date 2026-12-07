@@ -137,6 +137,11 @@ export class EventStore {
     // copy only; writing the merged text would store a growing prefix per line
     // and make the log grow quadratically.
     const persisted = { ...event };
+    // `retain` folds a same-turn delta into this event and takes the previous one
+    // out of the window. If the write below fails, that previous text must come
+    // back — otherwise a disk hiccup erases what the phone was already reading.
+    const deltaEntryKey = event.kind === "message.delta" ? deltaKey(event) : null;
+    const previousDelta = deltaEntryKey ? this.#deltaByTurn.get(deltaEntryKey) ?? null : null;
     retain(this.#events, this.#deltaByTurn, event);
     while (this.#events.length > this.maxMemory) this.#evictOldest();
     // A transient disk error must not permanently reject the serialized queue.
@@ -149,6 +154,17 @@ export class EventStore {
       await write;
     } catch (cause) {
       this.#events = this.#events.filter((item) => item.eventId !== event.eventId);
+      if (deltaEntryKey) {
+        if (previousDelta && !this.#events.includes(previousDelta)) {
+          const at = this.#events.findIndex((item) => Number.isSafeInteger(item.seq) && item.seq > previousDelta.seq);
+          if (at === -1) this.#events.push(previousDelta);
+          else this.#events.splice(at, 0, previousDelta);
+        }
+        // Restore the index too, or the next delta would merge into an event that
+        // is no longer in the window.
+        if (previousDelta) this.#deltaByTurn.set(deltaEntryKey, previousDelta);
+        else this.#deltaByTurn.delete(deltaEntryKey);
+      }
       const error = new Error("AgentBridge event log is temporarily unavailable; please retry");
       error.statusCode = 503;
       error.cause = cause;

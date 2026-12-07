@@ -118,3 +118,53 @@ test("access endpoint, gated pairing URL, and device lifecycle", async (t) => {
   });
   assert.equal(missing.status, 404);
 });
+
+// The mute switch is a state change like any other: a page that is not this
+// origin must not be able to flip it, even though SameSite already makes the
+// browser-side attempt unlikely.
+test("muting notifications rejects a cross-origin request", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "agentbridge-notify-origin-"));
+  const config = {
+    host: "127.0.0.1",
+    port: 0,
+    advertisedOrigin: "http://127.0.0.1:0",
+    secureCookies: false,
+    accessKey: null,
+    dataDir: directory,
+    projects: new Map([["demo", directory]]),
+    pairingTtlMs: 10_000,
+    sessionTtlMs: 60_000,
+    machineName: "Origin test",
+  };
+  const bridge = await createBridge({ config });
+  await new Promise((resolve) => bridge.server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${bridge.server.address().port}`;
+  t.after(async () => {
+    bridge.server.closeAllConnections();
+    await new Promise((resolve) => bridge.server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const bootstrap = await (await fetch(`${origin}/api/bootstrap`)).json();
+  const login = await fetch(`${origin}/api/pairings/exchange`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({ code: bootstrap.pairing.id, deviceName: "Phone" }),
+  });
+  assert.equal(login.status, 201);
+  const cookie = cookieFrom(login);
+
+  const crossOrigin = await fetch(`${origin}/api/notifications`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "http://evil.example", cookie },
+    body: JSON.stringify({ muted: true }),
+  });
+  assert.equal(crossOrigin.status, 403);
+
+  const sameOrigin = await fetch(`${origin}/api/notifications`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({ muted: true }),
+  });
+  assert.equal(sameOrigin.status, 200);
+});

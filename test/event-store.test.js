@@ -64,6 +64,35 @@ test("event store recovers its append queue after a transient write failure", as
   assert.deepEqual(persisted.map((event) => event.kind), ["second"]);
 });
 
+// The in-memory window folds a turn's deltas into one event. When the write of the
+// next chunk fails, the merge must be undone: the previous chunk is no longer in
+// the array (retain took it out), so a plain "remove the failed event" rollback
+// erased text the phone had already been shown.
+test("a failed delta write keeps the delta that was already in memory", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "agentbridge-events-delta-rollback-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let attempts = 0;
+  const store = new EventStore({
+    filePath: path.join(directory, "events.jsonl"),
+    appendFileImpl: async (...args) => {
+      attempts += 1;
+      if (attempts === 2) throw new Error("disk hiccup");
+      return appendFile(...args);
+    },
+  });
+  await store.init();
+
+  await store.append("message.delta", { role: "assistant", text: "first", offset: 0 }, { sessionId: "s1", turnId: "t1" });
+  await assert.rejects(
+    store.append("message.delta", { role: "assistant", text: "second", offset: 5 }, { sessionId: "s1", turnId: "t1" }),
+    /event log is temporarily unavailable/,
+  );
+
+  const deltas = store.listAfter(0).filter((event) => event.kind === "message.delta");
+  assert.equal(deltas.length, 1, "the delta already in memory must not disappear");
+  assert.equal(deltas.at(-1).payload.text, "first");
+});
+
 // The mobile symptom: a phone opening a conversation received almost none of its
 // replies, because one turn's token deltas filled the whole replay window. The
 // window must hold real conversation, not tokens.

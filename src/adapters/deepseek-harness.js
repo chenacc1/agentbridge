@@ -130,11 +130,15 @@ export class DeepSeekHarnessAdapter {
   };
   #spawnProcess;
   #probe;
+  #requestTimeoutMs;
   #handles = new Map();
 
-  constructor({ spawnProcess = spawnCommand, probe = probeCommand } = {}) {
+  constructor({ spawnProcess = spawnCommand, probe = probeCommand, requestTimeoutMs = REQUEST_TIMEOUT_MS } = {}) {
     this.#spawnProcess = spawnProcess;
     this.#probe = probe;
+    this.#requestTimeoutMs = Number.isFinite(requestTimeoutMs) && requestTimeoutMs > 0
+      ? requestTimeoutMs
+      : REQUEST_TIMEOUT_MS;
   }
 
   async detect() {
@@ -157,28 +161,39 @@ export class DeepSeekHarnessAdapter {
 
   async start(context) {
     const handle = await this.#connect(context);
-    const result = await this.#request(handle, "session/new", {
-      cwd: context.cwd,
-      additionalDirectories: [],
-      mcpServers: [],
-    });
-    handle.providerSessionId = result?.sessionId;
-    if (!handle.providerSessionId) throw new Error("DeepSeek Harness did not return a session id");
-    this.#handles.set(handle.providerSessionId, handle);
-    return handle;
+    try {
+      const result = await this.#request(handle, "session/new", {
+        cwd: context.cwd,
+        additionalDirectories: [],
+        mcpServers: [],
+      });
+      handle.providerSessionId = result?.sessionId;
+      if (!handle.providerSessionId) throw new Error("DeepSeek Harness did not return a session id");
+      this.#handles.set(handle.providerSessionId, handle);
+      return handle;
+    } catch (error) {
+      // A half-created session must not leave an ACP process running.
+      await this.dispose(handle);
+      throw error;
+    }
   }
 
   async attach(context, providerSessionId) {
     const handle = await this.#connect(context);
-    const result = await this.#request(handle, "session/resume", {
-      sessionId: providerSessionId,
-      cwd: context.cwd,
-      additionalDirectories: [],
-      mcpServers: [],
-    });
-    handle.providerSessionId = result?.sessionId ?? providerSessionId;
-    this.#handles.set(handle.providerSessionId, handle);
-    return handle;
+    try {
+      const result = await this.#request(handle, "session/resume", {
+        sessionId: providerSessionId,
+        cwd: context.cwd,
+        additionalDirectories: [],
+        mcpServers: [],
+      });
+      handle.providerSessionId = result?.sessionId ?? providerSessionId;
+      this.#handles.set(handle.providerSessionId, handle);
+      return handle;
+    } catch (error) {
+      await this.dispose(handle);
+      throw error;
+    }
   }
 
   async send(handle, { text, attachments = [], emit }) {
@@ -206,7 +221,7 @@ export class DeepSeekHarnessAdapter {
       const result = await this.#request(handle, "session/prompt", {
         sessionId: handle.providerSessionId,
         prompt: blocks,
-      });
+      }, 0);
       const stopReason = result?.stopReason ?? "end_turn";
       if (handle.messageStarted || handle.messageText) {
         await emit("message.completed", { role: "assistant", text: handle.messageText }, { turnId });
@@ -293,14 +308,23 @@ export class DeepSeekHarnessAdapter {
       child.once("spawn", resolve);
       child.once("error", reject);
     });
-    await this.#request(handle, "initialize", {
-      protocolVersion: 1,
-      // ACP requires each elicitation mode to be advertised explicitly, and an
-      // agent must not request a mode the client never offered. Form mode is
-      // what the phone can render; URL mode needs a browser hand-off we do not
-      // provide, so it stays unadvertised.
-      clientCapabilities: { elicitation: { form: {} } },
-    });
+    try {
+      await this.#request(handle, "initialize", {
+        protocolVersion: 1,
+        // ACP requires each elicitation mode to be advertised explicitly, and an
+        // agent must not request a mode the client never offered. Form mode is
+        // what the phone can render; URL mode needs a browser hand-off we do not
+        // provide, so it stays unadvertised.
+        clientCapabilities: { elicitation: { form: {} } },
+      });
+    } catch (error) {
+      // initialize failed: leaving the ACP process behind would leak one process
+      // per failed attach until the bridge restarts.
+      handle.closed = true;
+      handle.emit = null;
+      try { child.kill(); } catch { /* already gone */ }
+      throw error;
+    }
     return handle;
   }
 
@@ -313,16 +337,18 @@ export class DeepSeekHarnessAdapter {
     this.#send(handle, { jsonrpc: "2.0", method, params });
   }
 
-  #request(handle, method, params, timeoutMs = REQUEST_TIMEOUT_MS) {
+  #request(handle, method, params, timeoutMs = this.#requestTimeoutMs) {
     const id = handle.nextRequestId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      // 0 means "no local timeout": ACP answers `session/prompt` when the turn ends,
+      // and a long turn is normal. The process exiting or a cancel ends the wait.
+      const timer = timeoutMs > 0 ? setTimeout(() => {
         handle.pending.delete(id);
         reject(new Error("DeepSeek Harness request timed out: " + method));
-      }, timeoutMs);
+      }, timeoutMs) : null;
       handle.pending.set(id, {
-        resolve: (value) => { clearTimeout(timer); resolve(value); },
-        reject: (error) => { clearTimeout(timer); reject(error); },
+        resolve: (value) => { if (timer) clearTimeout(timer); resolve(value); },
+        reject: (error) => { if (timer) clearTimeout(timer); reject(error); },
       });
       this.#send(handle, { jsonrpc: "2.0", id, method, params });
     });
