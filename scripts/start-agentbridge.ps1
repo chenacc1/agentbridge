@@ -229,7 +229,13 @@ function Get-CloudflareTunnelOrigin {
       if (Test-Path -LiteralPath $logPath -PathType Leaf) {
         $content = Get-Content -LiteralPath $logPath -Raw -ErrorAction SilentlyContinue
         if ($content) {
-          $match = [regex]::Match($content, "https://[-a-z0-9]+\.trycloudflare\.com")
+          # Only a successful banner is a tunnel. A failed request quotes
+          # `https://api.trycloudflare.com/tunnel` in its error text, and a naive
+          # regex would adopt that API host as the QR origin — the phone then opens
+          # Cloudflare's JSON "Method Not Allowed" page. Both the success marker and
+          # the (?!api\.) exclusion are required.
+          if ($content -notmatch "Your quick Tunnel has been created") { continue }
+          $match = [regex]::Match($content, "https://(?!api\.)[-a-z0-9]+\.trycloudflare\.com")
           if ($match.Success) {
             [pscustomobject]@{ url = $match.Value; pid = $process.Id; startedAt = [DateTime]::UtcNow.ToString("o") } |
               ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding UTF8
