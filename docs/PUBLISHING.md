@@ -2,7 +2,7 @@
 
 目标：让 `@chenacc/dsh-agentbridge` 出现在 DSH Desktop「设置 → 插件市场 → 发现」里，并且可以点一下安装。
 
-> **当前线上状态（2026-12）**：桥 `@chenacc/agentbridge` **0.2.16**、插件 `@chenacc/dsh-agentbridge` **0.4.7**，都已由 CI 发布并带 SLSA provenance；市场条目已收录（PR 已合并），目录快照每天刷新一次，卡片上的版本号可能比 npm 的 `latest` 晚一天——安装动作本身拉的是 npm `latest`。
+> **当前线上状态（2026-12）**：桥 `@chenacc/agentbridge` **0.2.29**、插件 `@chenacc/dsh-agentbridge` **0.4.19**，都已由 CI 发布并带 SLSA provenance；市场条目已收录（PR 已合并），目录快照每天刷新一次，卡片上的版本号可能比 npm 的 `latest` 晚一天——安装动作本身拉的是 npm `latest`。
 
 ## 发版：打 tag，让 CI 发（配好后不用再点浏览器）
 
@@ -163,7 +163,7 @@ pnpm add @chenacc/dsh-agentbridge@latest
 - 仓库：https://github.com/chenacc1/agentbridge （插件目录 integrations/dsh-phone）
 - 许可证：MIT
 - 分类建议：远程与移动端
-- 预览图：https://github.com/chenacc1/agentbridge/blob/main/docs/assets/screen-mobile-1.png
+- 预览图：https://github.com/chenacc1/agentbridge/blob/main/docs/assets/phone-conversation.png
 - 一句话简介：在 DSH 会话里敲 /phone，用微信扫码把这条会话接到手机控制台，电脑仍是唯一执行端。
 - 长简介：扫码一次性配对；手机上可发消息、审批、切模型、停止；桌面与手机共用同一份事件流；
   凭据与文件访问始终留在本机。需要本机先运行 AgentBridge（默认 127.0.0.1:8787），插件不代装。

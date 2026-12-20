@@ -8,7 +8,7 @@
 
 **一条命令，把手机变成这台电脑上 Agent 的遥控器。** 微信扫码即用，不用装 App，也不用和电脑连同一个 Wi-Fi。
 
-<img src="./docs/assets/hero-phone.jpg" alt="手机端控制台：语音/文字发指令，Agent 流式回复，与桌面同一份对话" width="240" align="right" />
+<img src="./docs/assets/phone-conversation.png" alt="手机端控制台：与桌面同一段对话，可查看流式回复、审批与自动放行" width="240" align="right" />
 
 在电脑上跑着的 Claude Code / Codex / DeepSeek Harness / DSH Desktop 会话，执行 `/phone` 会出现一次性二维码：
 
@@ -24,13 +24,13 @@ npx @chenacc/agentbridge        # 起桥并直接打印二维码
 
 > 觉得有用就给个 star：[github.com/chenacc1/agentbridge](https://github.com/chenacc1/agentbridge) —— 不点也不影响任何功能，只影响我有没有动力继续写。
 
-![桌面端控制台：左侧是 Agent / 项目 / 会话三级导航，右侧是同一段对话与工具活动](./docs/assets/hero-desktop.jpg)
+![桌面端控制台：左侧是 Agent / 项目 / 会话三级导航，右侧是同一段对话与工具活动](./docs/assets/desktop-console.png)
 
 手机与桌面共享同一份可追加事件流，因此消息、工具活动、审批和任务状态始终同步。电脑是唯一的执行端：手机只运行界面，不运行 Agent，也拿不到任何供应商凭据。
 
 默认走 Cloudflare 隧道：手机用流量、在外地都能打开；隧道对外开放，因此自动带一道访问密钥门禁。
 
-**当前版本：** 桥 `@chenacc/agentbridge` **0.2.29** · DSH 插件 `@chenacc/dsh-agentbridge` **0.4.18**（两个包各自发布，见文末「版本与发布」）。
+**当前版本：** 桥 `@chenacc/agentbridge` **0.2.29** · DSH 插件 `@chenacc/dsh-agentbridge` **0.4.19**（两个包各自发布，见文末「版本与发布」）。
 
 ## 它是怎么工作的
 
@@ -360,13 +360,13 @@ agentbridge phone --agent deepseek-harness
 
 ## 界面
 
-![桌面端控制台](./docs/assets/screen-desktop-console.jpg)
+![桌面端控制台：左侧是 Agent / 项目 / 会话三级导航，右侧是同一段对话与工具活动](./docs/assets/desktop-console.png)
 
 手机端把同一份事件流重新排进窄屏：
 
-| 手机端 ① | 手机端 ② |
+| 手机端：对话 | 手机端：会话抽屉 |
 |---|---|
-| <img src="./docs/assets/screen-mobile-1.png" alt="手机端控制台 1" width="300" /> | <img src="./docs/assets/screen-mobile-2.png" alt="手机端控制台 2" width="300" /> |
+| <img src="./docs/assets/phone-conversation.png" alt="手机端对话：流式回复、手机代批、自动放行与模型切换" width="300" /> | <img src="./docs/assets/phone-agents.png" alt="手机端会话抽屉：按 Agent、项目、会话导航，含手机通知与设备入口" width="300" /> |
 
 ## 常用配置
 
@@ -465,10 +465,11 @@ npm run verify:mobile   # 可选：真实浏览器端到端，需要 Chrome 或 
 | 包 | 当前版本 | tag 前缀 | 装到哪 |
 |---|---|---|---|
 | `@chenacc/agentbridge` | `0.2.29` | `bridge-v*` | 全局命令 / `npx` / 插件依赖 |
-| `@chenacc/dsh-agentbridge` | `0.4.18` | `dsh-v*` | DSH Desktop 的 profile |
+| `@chenacc/dsh-agentbridge` | `0.4.19` | `dsh-v*` | DSH Desktop 的 profile |
 
 最近的阶段性变化：
 
+- **0.4.19（插件）**：插件说明与截图更新为当前界面（手机端对话 / 会话抽屉、桌面端同会话视图），功能与 0.4.18 相同。
 - **0.2.0（桥）**：路径选择抽成 provider（`src/remote.js`）——Cloudflare quick / 命名隧道 / Tailscale / Tailscale Funnel / ZeroTier 共用一套顺序与回退，`AGENTBRIDGE_REMOTE` 可指定单条；`/api/health` 与启动日志会报出当前走的是哪条。
 - **0.1.1–0.1.4（桥）**：二维码地址改按"能不能被手机路由到"排序（跳过 `169.254` 与虚拟网卡）；`/api/health` 汇报自己广播的地址；新增只有本机 token 能调的自动重启入口；隧道能力下沉到本包，CLI 的 `/phone` 因此也默认公网。
 - **0.4.0（插件）**：改用桥包里的同一套路径选择，本地行为不变但多了 Funnel / Tailscale / ZeroTier 三条可选路径。
@@ -484,6 +485,7 @@ pnpm add @chenacc/dsh-agentbridge@latest              # DSH 插件（或直接�
 
 ## 更多文档
 
+- 功能现状（2026-12-15）：[`docs/AgentBridge-功能情况说明-2026-12-15.md`](./docs/AgentBridge-功能情况说明-2026-12-15.md)
 - 架构说明：[`docs/architecture/wechat-multi-agent-remote-control.md`](./docs/architecture/wechat-multi-agent-remote-control.md)
 - 功能与前端执行逻辑：[`docs/软件功能与前端执行逻辑.md`](./docs/软件功能与前端执行逻辑.md)
 - 发布流程：[`docs/PUBLISHING.md`](./docs/PUBLISHING.md)

@@ -6,7 +6,11 @@
 
 AgentBridge 的 DSH Desktop 集成插件。在某个项目会话里执行 `/phone`，把**屏幕上那一条** live Agent 会话接到手机控制台：手机扫码后可以发消息、审批、切换模型、停止任务，桌面与手机看到同一份事件流。
 
-![手机端控制台：扫码后接管的是屏幕上那一条会话](./assets/hero-phone.jpg)
+| 手机端：对话 | 手机端：会话抽屉 |
+|---|---|
+| <img src="./assets/phone-conversation.png" alt="手机端对话：接管 DSH Desktop 当前会话" width="280" /> | <img src="./assets/phone-agents.png" alt="手机端会话抽屉：按 Agent、项目、会话导航" width="280" /> |
+
+![桌面端控制台：左侧是 Agent / 项目 / 会话三级导航，右侧是同一段对话与工具活动](./assets/desktop-console.png)
 
 一条命令装进当前 profile：
 
@@ -133,8 +137,9 @@ pnpm remove @chenacc/dsh-agentbridge
 | 插件 0.1.x | DSH Desktop（`@deepseek-ai/dsh-commands`、`@deepseek-ai/cordis` 由 DSH 提供）、AgentBridge `0.1.x` |
 | 插件 0.2.x | 同上；桥随插件安装并由插件自动拉起 |
 | 插件 0.3.x | 同上 + 默认开 Cloudflare 隧道；`cloudflared` 缺了自动下载到 `~/.agentbridge/bin` |
+| 插件 0.4.x | 同上；手机端可切换权限预设、手机代批、按真实目录选模型与推理档位（需桥 `0.2.x`） |
 
-当前版本：插件 `0.3.3` / 桥 `0.1.4`。插件把隧道逻辑交给桥包（`@chenacc/agentbridge/tunnel`），所以 CLI 的 `/phone` 和这里用的是同一份实现、同一条隧道、同一把访问密钥。
+当前版本：插件 `0.4.19` / 桥 `0.2.29`。插件把隧道逻辑交给桥包（`@chenacc/agentbridge/tunnel`），所以 CLI 的 `/phone` 和这里用的是同一份实现、同一条隧道、同一把访问密钥。
 
 插件与 bridge 之间有一份集成版本号握手：bridge 侧要求的最低集成版本比插件旧时，手机端会提示"桌面端集成是旧版"，升级插件即可。
 
