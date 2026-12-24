@@ -30,7 +30,7 @@ npx @chenacc/agentbridge        # 起桥并直接打印二维码
 
 默认走 Cloudflare 隧道：手机用流量、在外地都能打开；隧道对外开放，因此自动带一道访问密钥门禁。
 
-**当前版本：** 桥 `@chenacc/agentbridge` **0.2.29** · DSH 插件 `@chenacc/dsh-agentbridge` **0.4.19**（两个包各自发布，见文末「版本与发布」）。
+**当前版本：** 桥 `@chenacc/agentbridge` **0.3.5** · DSH 插件 `@chenacc/dsh-agentbridge` **0.5.8**（两个包各自发布，见文末「版本与发布」）。
 
 ## 它是怎么工作的
 
@@ -48,7 +48,7 @@ npx @chenacc/agentbridge        # 起桥并直接打印二维码
 手机 ──公网 HTTPS──> Cloudflare 边缘 ──隧道──> cloudflared（你电脑上的进程）
                                                       │
                                                       ▼
-                                        AgentBridge 桥（127.0.0.1:8787）
+                                        AgentBridge 桥（公网入口 8787 / 本机管理 8788）
                                                       │
                                                       ▼
                             Claude Code / Codex / DeepSeek Harness / DSH Desktop 里的那条会话
@@ -61,7 +61,7 @@ npx @chenacc/agentbridge        # 起桥并直接打印二维码
 
 ## 主要能力
 
-- **扫码配对**：一次性、5 分钟有效的二维码；配对后收藏固定回访地址，之后免扫码进入。常用就自动续期（默认 72 小时窗口，用一次续一次），长期不用才会过期。
+- **扫码配对**：一次性、5 分钟有效的二维码；配对后收藏固定回访地址，之后免扫码进入。常用就自动续期（默认 30 天窗口，用一次续一次），长期不用才会过期；已配对的旧手机还可以给新手机生成一次性注册码。
 - **跨网络直接可用**：默认自动开 Cloudflare 隧道，二维码就是公网 https 地址，手机无需安装任何 App。
 - **工作区 → 会话导航**：一个抽屉管理「Agent → 项目 → 会话」，Bridge 重启后历史与会话不丢失。
 - **完整对话控制**：流式输出、停止、接管输入、翻看历史，表格 / 公式 / 代码块正确渲染。
@@ -111,9 +111,10 @@ $env:AGENTBRIDGE_PROJECTS = "agentbridge=D:\projects\agentbridge"   # 可选：�
 npm start
 ```
 
-打开 [http://127.0.0.1:8787](http://127.0.0.1:8787)，桌面页会显示一次性二维码，用微信「扫一扫」即可。
+电脑管理页在 [http://127.0.0.1:8788](http://127.0.0.1:8788)，会显示一次性二维码，用微信「扫一扫」即可。8787 是手机和隧道使用的公网入口，不再提供本机管理面板。
 
 > 二维码只用于首次配对，会过期且**只能使用一次**。配对成功后请收藏手机页显示的固定回访地址，之后从收藏进入；不要收藏 `/pair?code=...` 临时链接。
+> 已经配对的手机再次扫 `/phone` 的二维码时会复用原来的设备，不会在设备列表里多出一台。换手机时，在旧手机的「连接与设备 → 添加新手机」生成 5 分钟一次性注册码，新手机扫码即可登记；旧手机丢了则在电脑管理页刷新配对二维码重新配对。
 > `AGENTBRIDGE_PROJECTS` 可以不写：不设时默认把**启动目录**作为唯一可用项目，别名 `workspace`。别名只允许字母、数字、`_`、`-`（≤40 字符）。
 > 这些变量必须设在**真正启动 Bridge 的那个终端**里；`.env.example` 只是一份清单，程序不会自动读取 `.env` 文件。
 
@@ -148,7 +149,7 @@ CLI 和插件共用同一套逻辑（`src/remote.js`），按下面的顺序决�
 | 5 | 默认 `auto` | 按下面「五种远程路径」的顺序试，成功即停 |
 | 6 | 全都不成立 | 局域网，日志里逐条说明每条为什么失败 |
 
-### 五种远程路径
+### 六种远程路径
 
 `auto`（默认）的尝试顺序：**命名隧道 → Funnel → Cloudflare quick → Tailscale → ZeroTier → 局域网**。下表的“自动”指装好就能用、不需要你手动跑脚本。
 
@@ -158,10 +159,12 @@ CLI 和插件共用同一套逻辑（`src/remote.js`），按下面的顺序决�
 | 局域网 | ✅ 兜底 | 浏览器 / 微信 | 出门就不可用 |
 | Tailscale（私有地址） | ✅ 已登录且在线才用 | 同一 tailnet（装 App） | 手机要常驻 VPN 类 App |
 | ZeroTier（私有地址） | ✅ 检测到 ZeroTier 网卡才用 | 同一私有网络（装 App） | 同上 |
-| Tailscale Funnel | 🟡 需 `AGENTBRIDGE_REMOTE=funnel` 显式开启；`auto` 只复用已开启的 | 只需浏览器 | 要在 Tailscale 管理台开启 Funnel |
+| Tailscale Funnel | 🟡 需显式选择（`AGENTBRIDGE_REMOTE=funnel` 或 Funnel 启动器）；`auto` 只复用已开启的 | 只需浏览器，手机不用装 Tailscale | 电脑要装 Tailscale，并在管理台开启 Funnel；地址公网可达 |
 | Cloudflare 命名隧道 | 🟡 需配隧道名 + 域名 | 只需浏览器 | 域名要托管在 Cloudflare |
 
 Funnel 单独放在“要显式开启”这一档，是因为开启它会改动你 tailnet 的对外暴露配置——这种事不该由一次扫码替你决定。反过来，**已经开着的** Funnel 会被 `auto` 直接复用。
+
+本机管理接口只监听 `127.0.0.1:8788`（可用 `AGENTBRIDGE_ADMIN_PORT` 改）；公网/手机入口是 `8787`。Tailscale Funnel 和 Cloudflare 命名隧道的上游都应指向 **8787**，因此已有的 Cloudflare 命名隧道配置不需要改上游地址。
 
 只想用某一条路径：
 
@@ -177,6 +180,35 @@ $env:AGENTBRIDGE_CLOUDFLARE_TUNNEL = "agentbridge"        # cloudflared 里已�
 $env:AGENTBRIDGE_CLOUDFLARE_HOSTNAME = "bridge.example.com"
 ```
 
+Tailscale Funnel 需要电脑安装并登录 Tailscale，并在 Tailscale 管理台为 tailnet 开启 Funnel/HTTPS。启用后，手机只用浏览器访问固定的 `https://<机器名>.<tailnet>.ts.net`，不需要在手机安装 Tailscale：
+
+```powershell
+$env:AGENTBRIDGE_REMOTE = "funnel"
+agentbridge phone --agent claude
+```
+
+Windows 也可以直接双击 `启动 AgentBridge Tailscale Funnel 远程模式.cmd`。Funnel 的目标固定指向公网监听器的 `8787`，本机管理页仍是 `8788`。如果 Funnel 已指向别的服务而无法复用，脚本会报错，不会改掉原有的 Tailscale 配置。
+
+### Tailscale Funnel 首次配置
+
+普通用户只需要在电脑上做一次；完成后 `/phone` 的选择卡片里就能选 Funnel。
+
+1. 确认电脑上的 Tailscale 已经登录、在线（Windows 上保持 Tailscale 桌面客户端打开；如果 `tailscale status` 显示 `NoState`，先启动 `tailscale-ipn.exe` 或打开 Tailscale 客户端），并打开管理台的 MagicDNS 和 HTTPS Certificates。
+2. 在 DSH Desktop 里输入 `/phone`。如果当前没有开启 Funnel，选择卡片会列出 **Tailscale Funnel（需先开启）**；选中它只会显示下面的操作步骤，不会立刻切换 Bridge。
+3. 在电脑上以管理员身份打开 PowerShell，执行：
+   ```powershell
+   & "C:\Program Files\Tailscale\tailscale.exe" funnel --bg --https=443 http://127.0.0.1:8787
+   ```
+   Tailscale 会弹出授权页；用拥有 tailnet 管理权限的账号确认后，它会自动把 `funnel` 权限写入策略文件并申请 HTTPS 证书。也可以先在管理台 **Access controls → Funnel → Add Funnel to policy** 手动允许。
+4. 检查：
+   ```powershell
+   & "C:\Program Files\Tailscale\tailscale.exe" funnel status
+   ```
+   输出里应出现 `Funnel on` 和指向 `http://127.0.0.1:8787` 的代理。
+5. 回到 DSH 再输入一次 `/phone`，这次选择 **Tailscale Funnel（固定公网地址）**。确认后插件会重启 Bridge、开启访问密钥门禁，并自动打开本机管理页 `http://127.0.0.1:8788`。
+
+目标端口必须是 `8787`，不是 `8788`。如果命令提示 Funnel 未开启，先检查 Tailscale 管理台里的 Access controls 是否允许 Funnel；如果提示 HTTPS 证书不可用，检查 DNS → HTTPS Certificates。手动执行第 3 步时，Funnel 会立即指向当前 Bridge，因此建议完成后马上用 `/phone` 选 Funnel，让插件重启 Bridge 并启用访问密钥。
+
 当前路径会同时出现在三个地方：CLI 输出的「网络:」一行、桥启动日志的 `Remote path:` 一行、`/api/health` 的 `remoteProvider` 字段——二维码打不开时先看这三处。
 
 ![分镜关键帧：四条网络路径分别接入同一台 Windows Host，其中 Cloudflare 路径还要经过一道访问密钥门禁](./docs/assets/keyframe-09-network-paths.jpg)
@@ -191,7 +223,7 @@ $env:AGENTBRIDGE_CLOUDFLARE_HOSTNAME = "bridge.example.com"
 
 ### 访问密钥：会不会变、怎么换
 
-密钥就是一句口令，不是账号。它只在**对公网开放时**生效（quick tunnel / 命名隧道）；局域网、Tailscale、ZeroTier 默认没有门禁，也就不会有人问你密钥。门禁打开时，所有非本机（loopback）请求都必须带上它：二维码里已内嵌 `?key=…`，手机用它换一个 90 天有效的 cookie（`agentbridge_key`）。
+密钥就是一句口令，不是账号。它只在**对公网开放时**生效（quick tunnel / 命名隧道 / Funnel）；局域网、Tailscale 私网、ZeroTier 默认没有门禁。门禁打开时，**公网监听器的所有请求**都必须带上它，即使请求来自本机的隧道进程也不会豁免：二维码里已内嵌 `?key=…`，手机用它换一个 90 天有效的 cookie（`agentbridge_key`）。
 
 密钥文件有两个位置，取决于谁在开隧道：
 
@@ -228,11 +260,12 @@ Remove-Item "$env:USERPROFILE\.agentbridge\access-key"
 |---|---|
 | `启动 AgentBridge.cmd` | 局域网模式：检查服务健康、避免重复占用 8787、后台启动并打开控制台 |
 | `启动 AgentBridge 远程模式.cmd` | Tailscale 模式，跨网络使用 |
+| `启动 AgentBridge Tailscale Funnel 远程模式.cmd` | Tailscale Funnel：公网固定 HTTPS 地址，手机只用浏览器，不用装 Tailscale |
 | `启动 AgentBridge ZeroTier 远程模式.cmd` | ZeroTier 模式，Tailscale 不稳定时使用 |
 | `启动 AgentBridge Cloudflare 远程模式.cmd` | Cloudflare Tunnel，手机不需装任何 App（不做自动下载，缺 `cloudflared` 会直接报错并提示安装） |
 | `安全停止 AgentBridge.cmd` | 安全停止：不误杀其它进程、有任务在跑时拒绝停止、绝不强制 kill |
 
-这些脚本自己设置 `AGENTBRIDGE_PUBLIC_ORIGIN` 和访问密钥，和 CLI / 插件的自动模式**不要同时用**：同一端口只能有一个桥在跑，后启动的那个会连上已有实例而不是另起一个。
+这些脚本自己设置 `AGENTBRIDGE_PUBLIC_ORIGIN` 和访问密钥，和 CLI / 插件的自动模式**不要同时用**：同一端口只能有一个桥在跑，后启动的那个会连上已有实例而不是另起一个。脚本打开的是 `127.0.0.1:8788` 管理页，公网二维码仍指向 8787 / 隧道地址。
 
 日志在 `<仓库>\.agentbridge\logs`；桌面快捷方式用 `.\scripts\install-agentbridge-shortcut.ps1` 创建或刷新。
 
@@ -284,6 +317,8 @@ agentbridge phone --agent codex --session <thread-id>
 前提：DSH Desktop 已安装，且存在桌面 profile `%USERPROFILE%\.dsh\profiles\desktop\package.json`（或由 `DSH_HOME` 指定）。
 
 **第 0 步：桥。** 插件是遥控器，桥是基站。从 0.2.0 起桥随插件一起安装，**DSH Desktop 启动时插件会自己在后台把它拉起来**；从 0.3.0 起还会再自动开 Cloudflare 隧道。所以正常情况你什么都不用敲，重启桌面等几秒后直接 `/phone`。
+
+从插件 0.5.2 起，输入 `/phone` 后会先探测远程方式，再弹出选择卡片；从 0.5.3 起，选中并确认后会停止 Bridge、按所选方式重启，并自动打开本机管理页 `http://127.0.0.1:8788`，选择会保存到 `remote.json`。每个 DSH 进程只自动打开一次管理页，之后需要时请手动打开该地址。未配置但需要开启的 Funnel 会显示为“需先开启”，选择后给出上面的配置步骤；其他未安装或未配置的方式不会出现在列表里。
 
 只有自动启动失败（沙箱限制、端口被占）才需要手动来一条：
 
@@ -376,14 +411,15 @@ agentbridge phone --agent deepseek-harness
 
 | 变量 | 默认值 | 含义 |
 |---|---|---|
-| `AGENTBRIDGE_PORT` | `8787` | HTTP 监听端口 |
-| `AGENTBRIDGE_HOST` | `0.0.0.0` | 监听地址 |
+| `AGENTBRIDGE_PORT` | `8787` | 公网/手机监听端口（Tailscale Funnel、Cloudflare 隧道的上游） |
+| `AGENTBRIDGE_ADMIN_PORT` | 公网端口 + 1（默认 `8788`） | 仅本机回环的管理监听端口 |
+| `AGENTBRIDGE_HOST` | `0.0.0.0` | 公网监听地址；管理监听始终只绑定 `127.0.0.1` |
 | `AGENTBRIDGE_PROJECTS` | 当前目录 | 项目白名单，分号分隔 `别名=绝对路径` |
 | `AGENTBRIDGE_DATA_DIR` | `~/.agentbridge`（CLI / 插件）/ 启动目录（`npm start`） | 会话、事件、密钥、隧道状态的目录 |
 | `AGENTBRIDGE_PUBLIC_ORIGIN` | 自动（公网隧道或局域网地址） | 写进二维码的访问地址；设了它就不再自动开隧道 |
 | `AGENTBRIDGE_ACCESS_KEY` | 未设置 | 访问密钥；对公网开放时自动生成并写入 `access-key` 文件 |
 | `AGENTBRIDGE_PAIRING_TTL_MS` | `300000` | 配对码有效期（5 分钟） |
-| `AGENTBRIDGE_SESSION_TTL_MS` | `259200000` | 设备会话有效期（72 小时；期间用到它就自动续期，长期不用才过期） |
+| `AGENTBRIDGE_SESSION_TTL_MS` | `2592000000` | 设备会话闲置有效期（30 天；期间用到它就自动续期，也可以设得更长） |
 | `AGENTBRIDGE_CLAUDE_MODEL` | 供应商默认 | 可选的 Claude / Kimi 模型 ID |
 | `AGENTBRIDGE_NOTIFY_WEBHOOK` | 未设置 | 通知 Webhook；未设置时该功能静默 |
 | `AGENTBRIDGE_NOTIFY_IMPORT` | 未设置 | 通知设置存在旧数据目录时，指向它一次即可自动迁过来 |
@@ -413,6 +449,7 @@ agentbridge phone --agent deepseek-harness
 | 变量 | 默认值 | 含义 |
 |---|---|---|
 | `AGENTBRIDGE_REMOTE` | `auto` | 走哪条路径：`auto` / `cloudflare` / `named` / `funnel` / `tailscale` / `zerotier` / `lan` |
+| `AGENTBRIDGE_FUNNEL_HTTPS_PORT` | `443` | Funnel 对外的 HTTPS 端口，只接受 `443` / `8443` / `10000` |
 | `AGENTBRIDGE_NO_TUNNEL` | 未设置 | 设为 `1` 等价于 `AGENTBRIDGE_REMOTE=lan` |
 | `AGENTBRIDGE_TUNNEL_URL` | 未设置 | 直接指定隧道域名（给"隧道自己管"的人） |
 | `AGENTBRIDGE_CLOUDFLARE_TUNNEL` | 未设置 | Cloudflare **命名隧道**的名字；设了它 `auto` 会优先用它 |
@@ -422,13 +459,14 @@ agentbridge phone --agent deepseek-harness
 | `AGENTBRIDGE_NO_DOWNLOAD` | 未设置 | 设为 `1` 禁止自动下载 `cloudflared` |
 | `AGENTBRIDGE_TAILSCALE` | 自动查找 | 指定 `tailscale` 可执行文件（装在非常规位置时用） |
 | `AGENTBRIDGE_ZEROTIER` | 自动检测网卡 | 直接指定 ZeroTier 分配到的 IPv4 |
+| `AGENTBRIDGE_ADMIN_PORT` | 公网端口 + 1 | 本机管理监听端口；只绑定 `127.0.0.1`，不能和公网端口相同 |
 
 **插件 / CLI 专用：**
 
 | 变量 | 默认值 | 含义 |
 |---|---|---|
-| `AGENTBRIDGE_ORIGIN` | `http://127.0.0.1:8787` | 插件连接的本地桥地址 |
-| `AGENTBRIDGE_LOCAL_ORIGIN` | `http://127.0.0.1:8787` | CLI 连接的本地桥地址 |
+| `AGENTBRIDGE_ORIGIN` | `http://127.0.0.1:8788` | 插件连接的本地管理地址；旧值指向公网端口时会自动改用管理端口 |
+| `AGENTBRIDGE_LOCAL_ORIGIN` | `http://127.0.0.1:8788` | CLI 连接的本地管理地址 |
 | `AGENTBRIDGE_NO_AUTOSTART` | 未设置 | 设为 `1` 关掉"插件加载时自动起桥" |
 
 变量要设在**真正启动 DSH Desktop / 终端的环境里**，不是设在跑桥的另一个窗口里。
@@ -439,8 +477,8 @@ agentbridge phone --agent deepseek-harness
 
 - 二维码里是一次性配对码，不是 Agent 凭据；磁盘只保存设备 token 的 SHA-256 摘要。
 - 设备 cookie 为 `HttpOnly` + `SameSite=Strict`；修改型请求校验同源，命令 ID 防重放，同一会话同时只有一台设备持有输入租约。
-- 对公网开放时访问密钥强制开启，非 loopback 请求一律要求带密钥；密钥不写进命令行、不进日志。
-- 桥的本地管理接口（配对、注册、停止、`cloudflared` 状态）只接受 loopback；即便是同一台机器上的"要求桥重启"这类动作，也要带上插件在启动时生成的一次性 token。
+- 对公网开放时访问密钥强制开启，**公网监听器上的请求**一律要求带密钥（即使来自本机隧道进程）；密钥不写进命令行、不进日志。
+- 桥的本地管理接口只监听 `127.0.0.1:8788`（默认），不经过 Tailscale Funnel / Cloudflare 隧道；即便是同一台机器上的“要求桥重启”这类动作，也要带上插件在启动时生成的一次性 token。
 - Agent 凭据与子进程始终留在电脑上，手机永远不是执行环境。
 - 当前不提供多用户授权、静态加密事件日志、重启后活动子进程恢复或云端 Relay。
 
@@ -464,11 +502,21 @@ npm run verify:mobile   # 可选：真实浏览器端到端，需要 Chrome 或 
 
 | 包 | 当前版本 | tag 前缀 | 装到哪 |
 |---|---|---|---|
-| `@chenacc/agentbridge` | `0.2.29` | `bridge-v*` | 全局命令 / `npx` / 插件依赖 |
-| `@chenacc/dsh-agentbridge` | `0.4.19` | `dsh-v*` | DSH Desktop 的 profile |
+| `@chenacc/agentbridge` | `0.3.5` | `bridge-v*` | 全局命令 / `npx` / 插件依赖 |
+| `@chenacc/dsh-agentbridge` | `0.5.8` | `dsh-v*` | DSH Desktop 的 profile |
 
 最近的阶段性变化：
 
+- **0.5.8（插件）/ 0.3.5（桥）**：桥的 `/api/health` 现在上报自身版本号；插件加载时如果发现插件自己启动的桥还在跑旧代码，会在空闲时自动重启它，避免升级后旧进程继续使用旧版本。
+- **0.5.7（插件）/ 0.3.4（桥）**：Windows 打开管理页和二维码图片改用 `rundll32 url.dll,FileProtocolHandler`，不经过 `cmd`，也不会触发资源管理器窗口。
+- **0.5.6（插件）**：自动打开管理页改为每个 DSH 进程只打开一次，不再随重复 `/phone` 或重试累积多个浏览器窗口。
+- **0.5.5（插件）/ 0.3.3（桥）**：Windows 下打开管理页和二维码图片改用 `explorer.exe`，不再通过 `cmd /c start`，避免终端窗口闪现。
+- **0.5.4（插件）**：插件热重载/卸载时停止旧的轮询和事件循环，避免多个插件实例争抢同一个 Bridge 通道；同一 10 秒内不重复打开管理页。
+- **0.5.3（插件）/ 0.3.2（桥）**：`/phone` 选择路径并确认后自动打开本机管理页；尚未开启的 Funnel 会在选择卡片里标为“需先开启”，选中后输出配置步骤。
+- **0.5.2（插件）/ 0.3.1（桥）**：`/phone` 先探测当前可直接使用的远程方式，然后弹出选择卡片，用户选中并确认后再切换 Bridge、生成二维码；选择会写入 `remote.json`。
+- **0.5.1（插件）**：启动新版 Bridge 前检测旧版遗留的 8787 单监听器进程；只有由插件自动启动且当前没有运行中任务的旧 Bridge 才会被安全停掉。手工启动的旧桥或有任务运行的旧桥不会被自动关闭，会记录明确原因。
+- **0.5.0（插件）**：适配桥 0.3.0 的公网/管理双监听器，管理地址改用 8788；支持 Funnel 入口和旧手机给新手机登记。
+- **0.3.0（桥）**：公网 8787 / 本机管理 8788 双监听器；新增 Tailscale Funnel provider；设备闲置有效期改为 30 天；支持旧手机给新手机签发一次性注册票。
 - **0.4.19（插件）**：插件说明与截图更新为当前界面（手机端对话 / 会话抽屉、桌面端同会话视图），功能与 0.4.18 相同。
 - **0.2.0（桥）**：路径选择抽成 provider（`src/remote.js`）——Cloudflare quick / 命名隧道 / Tailscale / Tailscale Funnel / ZeroTier 共用一套顺序与回退，`AGENTBRIDGE_REMOTE` 可指定单条；`/api/health` 与启动日志会报出当前走的是哪条。
 - **0.1.1–0.1.4（桥）**：二维码地址改按"能不能被手机路由到"排序（跳过 `169.254` 与虚拟网卡）；`/api/health` 汇报自己广播的地址；新增只有本机 token 能调的自动重启入口；隧道能力下沉到本包，CLI 的 `/phone` 因此也默认公网。

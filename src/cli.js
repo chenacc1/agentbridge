@@ -175,6 +175,24 @@ export async function resolvePublicOrigin({ health, log = () => {}, env = proces
   return { ...decided, how: decided.detail ?? decided.provider };
 }
 
+function localAdminOrigin(env = process.env) {
+  const publicPort = Number.parseInt(env.AGENTBRIDGE_PORT ?? "8787", 10);
+  const fallback = Number.isInteger(publicPort) && publicPort > 0 && publicPort < 65535 ? publicPort + 1 : 8788;
+  const adminPort = Number.parseInt(env.AGENTBRIDGE_ADMIN_PORT ?? String(fallback), 10);
+  if (env.AGENTBRIDGE_LOCAL_ORIGIN) {
+    const configured = String(env.AGENTBRIDGE_LOCAL_ORIGIN).replace(/\/$/, "");
+    try {
+      // Compatibility with the old single-listener docs: a configured public
+      // port now means the admin listener one port over.
+      if (new URL(configured).port === String(publicPort)) return `http://127.0.0.1:${adminPort}`;
+    } catch {
+      // Fall through to the configured value and let the health check report it.
+    }
+    return configured;
+  }
+  return `http://127.0.0.1:${adminPort}`;
+}
+
 async function startBridge(origin, env = {}) {
   const child = spawn(process.execPath, [path.join(bridgeRoot, "src", "server.js")], {
     cwd: bridgeRoot,
@@ -219,8 +237,9 @@ async function ensureBridge(origin, autoStart, log = () => {}) {
 }
 
 async function requestPhone(options) {
-  const port = process.env.AGENTBRIDGE_PORT ?? "8787";
-  const origin = (process.env.AGENTBRIDGE_LOCAL_ORIGIN ?? `http://127.0.0.1:${port}`).replace(/\/$/, "");
+  // The local APIs live on the admin listener; the public port is only used to
+  // resolve and publish the phone-facing origin.
+  const origin = localAdminOrigin();
   const log = (message) => console.error(`[agentbridge] ${message}`);
   const health = await ensureBridge(origin, !options["no-start"], log);
   const cwd = path.resolve(options.cwd ?? process.cwd());

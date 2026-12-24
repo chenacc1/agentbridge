@@ -4,6 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createBridge } from "../src/server.js";
+
+// A create request can ask the bridge to open a QR image. Tests clean up their
+// data directory immediately, so keep system image viewers out of the run.
+process.env.AGENTBRIDGE_NO_QR_WINDOW = "1";
 import { EventStore } from "../src/event-store.js";
 import { AdapterRegistry } from "../src/adapter-registry.js";
 import { SessionManager } from "../src/session-manager.js";
@@ -327,7 +331,7 @@ test("a conversation without a live companion says what to do instead of naming 
 });
 test("a stale desktop integration is reported instead of failing silently", async (t) => {
   const channels = new DshDesktopChannelManager();
-  assert.deepEqual(channels.integrationStatus(), { paired: false, version: null, required: 6, stale: false });
+  assert.deepEqual(channels.integrationStatus(), { paired: false, version: null, required: 7, stale: false });
 
   channels.register({
     providerSessionId: "dsh-old-build",
@@ -370,12 +374,12 @@ test("a stale desktop integration is reported instead of failing silently", asyn
   });
   assert.equal(channels.integrationStatus().stale, true);
 
-  // Re-registering with the version that injects `agents` clears the warning.
+  // Re-registering with the version that uses the split admin listener clears the warning.
   channels.register({
     providerSessionId: "dsh-old-build",
     cwd: "D:\\work",
     title: "旧集成",
-    integrationVersion: 6,
+    integrationVersion: 7,
   });
   assert.equal(channels.integrationStatus().stale, false);
 });

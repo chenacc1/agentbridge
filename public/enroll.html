@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登记新手机 · AgentBridge</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f4f6f8; color: #17212b; }
+    main { width: min(90vw, 420px); padding: 28px; border-radius: 18px; background: #fff; box-shadow: 0 12px 40px rgba(20, 35, 55, .12); }
+    h1 { margin: 0 0 12px; font-size: 22px; }
+    p { line-height: 1.7; color: #4b5b6d; }
+    #status { min-height: 3em; }
+    a { display: inline-block; margin-top: 12px; color: #1769e0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>登记这台新手机</h1>
+    <p id="status">正在验证旧手机给出的一次性注册码……</p>
+    <a id="continue" href="/" hidden>进入控制台</a>
+  </main>
+  <script src="/enroll.js"></script>
+</body>
+</html>

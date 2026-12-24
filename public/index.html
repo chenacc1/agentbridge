@@ -373,7 +373,7 @@
       </section>
       <section class="panel conn-block">
         <div class="phead"><span>关闭本机 Bridge</span></div>
-        <p class="conn-note" id="shutdown-note" role="status">仅关闭 AgentBridge Node 服务，不会关闭 Cloudflare 或 ZeroTier。运行中的任务会阻止关闭。</p>
+        <p class="conn-note" id="shutdown-note" role="status">仅关闭 AgentBridge Node 服务，不会关闭 Cloudflare、Tailscale 或 ZeroTier。运行中的任务会阻止关闭。</p>
         <div class="conn-row">
           <button id="safe-shutdown" class="danger-button" type="button">
             <svg><use href="#icon-stop"/></svg><span>安全停止</span>
@@ -388,6 +388,21 @@
           <img id="return-qr" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" alt="AgentBridge 固定返回二维码" width="144" height="144">
         </div>
       </section>
+    </section>
+
+    <section id="device-handoff" class="panel conn-block" hidden>
+      <div class="phead"><span>添加新手机</span><span class="count">5 分钟内有效</span></div>
+      <p class="conn-note">在旧手机上生成一次性注册码，新手机扫码即可登记；不需要回到电脑前重新配对。</p>
+      <div class="conn-row">
+        <button id="create-enroll-ticket" class="secondary-button" type="button">生成新手机注册码</button>
+      </div>
+      <div id="enroll-ticket-box" hidden>
+        <p class="conn-note" id="enroll-ticket-expiry"></p>
+        <div class="qr-row">
+          <img id="enroll-ticket-qr" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" alt="新手机登记二维码" width="220" height="220">
+        </div>
+        <code id="enroll-ticket-url"></code>
+      </div>
     </section>
 
     <section id="return-entry" class="panel return-entry" hidden>

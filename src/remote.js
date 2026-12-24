@@ -174,7 +174,16 @@ export const funnelProvider = {
     const text = `${status.stdout}${status.stderr}`;
     const parsed = parseFunnelStatus(text);
     const enabled = status.code === 0 && parsed.enabled;
-    if (enabled) return { ready: true, detail: { ...found, funnelUrl: parsed.url } };
+    if (enabled) {
+      const expected = `http://127.0.0.1:${ctx.port}`;
+      if (parsed.target && parsed.target.replace(/\/$/, "") !== expected) {
+        return {
+          ready: false,
+          reason: `Funnel is already pointing at ${parsed.target}; this bridge needs ${expected}. Turn off the other Funnel/Serve entry or choose another AGENTBRIDGE_FUNNEL_HTTPS_PORT.`,
+        };
+      }
+      return { ready: true, detail: { ...found, funnelUrl: parsed.url, funnelTarget: parsed.target } };
+    }
     if (!ctx.allowEnable) {
       return { ready: false, reason: "Funnel is not enabled for this node (set AGENTBRIDGE_REMOTE=funnel to turn it on)" };
     }
@@ -183,7 +192,8 @@ export const funnelProvider = {
   async ensure(ctx, probed) {
     const found = probed.detail;
     if (probed.needsEnable) {
-      const start = await ctx.run(found.bin, ["funnel", "--bg", "--https=443", `http://127.0.0.1:${ctx.port}`]);
+      const httpsPort = funnelHttpsPort(ctx.env);
+      const start = await ctx.run(found.bin, ["funnel", "--bg", `--https=${httpsPort}`, `http://127.0.0.1:${ctx.port}`]);
       if (start.code !== 0) {
         const text = `${start.stderr}${start.stdout}`.trim();
         const hint = /not enabled|Funnel is not|enable/i.test(text)
@@ -192,7 +202,10 @@ export const funnelProvider = {
         throw new Error(`tailscale funnel failed: ${text || `exit ${start.code}`}${hint}`);
       }
     }
-    return { origin: `https://${found.dnsName}`, detail: `Tailscale Funnel ${found.dnsName}` };
+    const httpsPort = funnelHttpsPort(ctx.env);
+    const origin = probed.detail?.funnelUrl
+      ?? (httpsPort === 443 ? `https://${found.dnsName}` : `https://${found.dnsName}:${httpsPort}`);
+    return { origin, detail: `Tailscale Funnel ${found.dnsName}` };
   },
 };
 
@@ -354,6 +367,109 @@ const PROVIDERS = {
  */
 export const AUTO_ORDER = ["named", "funnel", "cloudflare", "tailscale", "zerotier"];
 
+const USER_FACING_PROVIDERS = {
+  named: {
+    label: "Cloudflare 命名隧道（固定域名）",
+    description: "使用你自己配置的 Cloudflare 域名",
+  },
+  funnel: {
+    label: "Tailscale Funnel（固定公网地址）",
+    description: "固定 HTTPS 地址；手机只用浏览器",
+  },
+  cloudflare: {
+    label: "Cloudflare 临时隧道（地址会变）",
+    description: "公网临时地址；重启后地址会变化",
+  },
+  tailscale: {
+    label: "Tailscale 私有网络",
+    description: "手机也要安装并登录 Tailscale",
+  },
+  zerotier: {
+    label: "ZeroTier 私有网络",
+    description: "手机也要安装并登录 ZeroTier",
+  },
+  lan: {
+    label: "仅局域网",
+    description: "手机和电脑连接同一个 Wi-Fi",
+  },
+};
+
+/**
+ * List the paths that can be used right now, without enabling or creating one.
+ *
+ * This is deliberately separate from resolveRemote: resolveRemote is allowed to
+ * download cloudflared or turn Funnel on when a caller explicitly asks for it.
+ * A chooser must not change the machine just to render its options. An already
+ * available Funnel is listed normally; a Funnel that only needs to be turned on
+ * is listed with `needsEnable`, so the caller can show setup guidance instead of
+ * starting it while drawing the menu. cloudflared is considered available only
+ * when it already exists. The LAN is always available.
+ */
+export async function probeRemoteOptions({
+  env = process.env,
+  dataDir,
+  port = String(env.AGENTBRIDGE_PORT ?? "8787"),
+  providers = PROVIDERS,
+  ids = AUTO_ORDER,
+  run = runCommand,
+  fetchImpl = globalThis.fetch,
+  exists = existsSync,
+  home = os.homedir(),
+  interfaces,
+} = {}) {
+  const available = [];
+  for (const id of ids) {
+    const provider = providers[id];
+    if (!provider) continue;
+    const ctx = {
+      // Never download a tunnel binary just to show the menu. If cloudflared is
+      // missing now, it is not a "directly usable" option.
+      env: { ...env, AGENTBRIDGE_NO_DOWNLOAD: "1" },
+      dataDir,
+      port,
+      log: () => {},
+      run,
+      fetch: fetchImpl,
+      exists,
+      home,
+      interfaces,
+      // Funnel must already be enabled; choosing it later may still enable it.
+      allowEnable: false,
+    };
+    let probed;
+    try {
+      probed = await provider.probe(ctx);
+    } catch {
+      continue;
+    }
+    if (id === "funnel" && !probed?.ready) {
+      // Asking for Funnel explicitly is allowed to enable it. Probe that way
+      // only for the menu: it reports whether Tailscale is ready to start a
+      // Funnel without actually changing the tailnet. Selecting the option will
+      // either enable it (when the tailnet permits it) or print setup guidance.
+      try {
+        probed = await provider.probe({ ...ctx, allowEnable: true });
+      } catch {
+        continue;
+      }
+    }
+    if (!probed?.ready) continue;
+    if (id === "tailscale" && !probed.detail?.ipv4) continue;
+    const copy = USER_FACING_PROVIDERS[id];
+    const needsEnable = id === "funnel" && probed.needsEnable === true;
+    available.push({
+      id,
+      label: needsEnable ? `${copy?.label ?? provider.label}（需先开启）` : copy?.label ?? provider.label,
+      description: needsEnable
+        ? "固定 HTTPS 地址；选中后按提示在电脑上开启"
+        : copy?.description ?? "",
+      ...(needsEnable ? { needsEnable: true } : {}),
+    });
+  }
+  available.push({ id: "lan", ...USER_FACING_PROVIDERS.lan });
+  return available;
+}
+
 /**
  * A remembered choice of remote path, kept next to the bridge's other settings.
  *
@@ -436,7 +552,18 @@ export function parseFunnelStatus(text) {
   const output = String(text ?? "");
   if (/no serve config|no funnel|not enabled|no configuration/i.test(output)) return { enabled: false };
   const match = /https:\/\/[^\s/")]+\.ts\.net\/?/i.exec(output);
-  return match ? { enabled: true, url: match[0].replace(/\/$/, "") } : { enabled: false };
+  if (!match) return { enabled: false };
+  const target = /\bproxy\s+(https?:\/\/[^\s)"']+)/i.exec(output)?.[1]?.replace(/\/$/, "") ?? null;
+  return { enabled: true, url: match[0].replace(/\/$/, ""), target };
+}
+
+function funnelHttpsPort(env = process.env) {
+  const raw = String(env.AGENTBRIDGE_FUNNEL_HTTPS_PORT ?? "443").trim();
+  const port = Number.parseInt(raw, 10);
+  if (![443, 8443, 10000].includes(port)) {
+    throw new Error("AGENTBRIDGE_FUNNEL_HTTPS_PORT must be 443, 8443, or 10000");
+  }
+  return port;
 }
 
 export function parseMode(env = process.env) {
@@ -472,7 +599,10 @@ export async function resolveRemote({
   // AGENTBRIDGE_REMOTE (already folded into `mode`) still wins.
   if (mode === "auto") {
     const saved = readRemoteChoice(dataDir);
-    if (saved && providers[saved]) {
+    if (saved === "lan") {
+      mode = "lan";
+      log(`Using the saved remote choice: lan (${remoteChoicePath(dataDir)})`);
+    } else if (saved && providers[saved]) {
       mode = saved;
       log(`Using the saved remote choice: ${saved} (${remoteChoicePath(dataDir)})`);
     }

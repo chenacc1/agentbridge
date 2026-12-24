@@ -2,7 +2,7 @@
 
 目标：让 `@chenacc/dsh-agentbridge` 出现在 DSH Desktop「设置 → 插件市场 → 发现」里，并且可以点一下安装。
 
-> **当前线上状态（2026-12）**：桥 `@chenacc/agentbridge` **0.2.29**、插件 `@chenacc/dsh-agentbridge` **0.4.19**，都已由 CI 发布并带 SLSA provenance；市场条目已收录（PR 已合并），目录快照每天刷新一次，卡片上的版本号可能比 npm 的 `latest` 晚一天——安装动作本身拉的是 npm `latest`。
+> **当前线上状态（2026-12）**：桥 `@chenacc/agentbridge` **0.3.5**、插件 `@chenacc/dsh-agentbridge` **0.5.8**，都已由 CI 发布并带 SLSA provenance；市场条目已收录（PR 已合并），目录快照每天刷新一次，卡片上的版本号可能比 npm 的 `latest` 晚一天——安装动作本身拉的是 npm `latest`。
 
 ## 发版：打 tag，让 CI 发（配好后不用再点浏览器）
 
@@ -30,7 +30,7 @@ git tag dsh-v0.2.2; git push origin dsh-v0.2.2
 - 插件把 `@chenacc/agentbridge` 声明成依赖，用 `import.meta.resolve` 定位 `node_modules/@chenacc/agentbridge/src/server.js`；
 - **在 `apply()` 末尾**用 `void startBridge(...).catch(() => {})` 后台启动，**不改 `/phone` 的 handler**——上一版把重试塞进 handler，导致 `node --test` 跑完不退出（根因没定位，改设计后消失）；
 - 解析结果必须落在 `node_modules` 里才允许 spawn：否则 Node 的**包自引用**会把本仓库根包解析成 `@chenacc/agentbridge`，开发机上会多起一个桥、抢走 8787；
-- 端口取自 `AGENTBRIDGE_ORIGIN`（缺省 8787），子进程 `cwd` 放在 `DSH_HOME` 或用户主目录，避免状态落进桌面进程的启动目录；
+- 本机管理端口取自 `AGENTBRIDGE_ADMIN_PORT`（缺省公网端口 + 1；默认 8788），子进程 `cwd` 放在 `DSH_HOME` 或用户主目录，避免状态落进桌面进程的启动目录；
 - `NODE_TEST_CONTEXT` 下默认禁止 spawn（否则单元测试会真的起服务），只有显式 `AGENTBRIDGE_BRIDGE_ENTRY` 才放行——自动启动的测试就是这么验的；
 - 起不来就静默失败，`/phone` 仍然打印手动步骤（`npx @chenacc/agentbridge`）。
 
@@ -166,7 +166,7 @@ pnpm add @chenacc/dsh-agentbridge@latest
 - 预览图：https://github.com/chenacc1/agentbridge/blob/main/docs/assets/phone-conversation.png
 - 一句话简介：在 DSH 会话里敲 /phone，用微信扫码把这条会话接到手机控制台，电脑仍是唯一执行端。
 - 长简介：扫码一次性配对；手机上可发消息、审批、切模型、停止；桌面与手机共用同一份事件流；
-  凭据与文件访问始终留在本机。需要本机先运行 AgentBridge（默认 127.0.0.1:8787），插件不代装。
+  凭据与文件访问始终留在本机。需要本机先运行 AgentBridge（管理入口默认 127.0.0.1:8788），插件不代装。
 - 前置依赖：AgentBridge 主程序 https://github.com/chenacc1/agentbridge
 ```
 

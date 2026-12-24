@@ -99,15 +99,15 @@ test("the reported integration version only comes from channels that are alive",
   const channels = new DshDesktopChannelManager();
   register(channels, "dsh-old-and-silent", 4);
   clock.advance(90_000);
-  register(channels, "dsh-current-and-polling", 6);
+  register(channels, "dsh-current-and-polling", 7);
 
   const status = channels.integrationStatus();
   assert.equal(status.paired, true);
-  assert.equal(status.version, 6, "a silent v4 channel must not age a live v6 one");
+  assert.equal(status.version, 7, "a silent v4 channel must not age a live v7 one");
   assert.equal(status.stale, false);
 
   // Once even the live one goes quiet, nothing is paired — the phone is told to run
   // /phone instead of being shown a version it cannot act on.
   clock.advance(90_000);
-  assert.deepEqual(channels.integrationStatus(), { paired: false, version: null, required: 6, stale: false });
+  assert.deepEqual(channels.integrationStatus(), { paired: false, version: null, required: 7, stale: false });
 });

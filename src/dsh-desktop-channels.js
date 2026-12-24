@@ -293,7 +293,7 @@ export class DshDesktopChannelManager {
    * is worth telling the user before they debug a missing feature. Only live
    * channels count: a companion that stopped polling cannot claim anything.
    */
-  integrationStatus({ required = 6 } = {}) {
+  integrationStatus({ required = 7 } = {}) {
     const versions = [];
     for (const state of this.#byProvider.values()) {
       if (this.#live(state) && Number.isSafeInteger(state.integrationVersion)) {

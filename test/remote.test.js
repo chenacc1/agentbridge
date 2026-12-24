@@ -6,9 +6,11 @@ import path from "node:path";
 import {
   AUTO_ORDER,
   parseMode,
+  probeRemoteOptions,
   resolveRemote,
   tailscaleIpv4,
   zerotierAddress,
+  writeRemoteChoice,
 } from "../src/remote.js";
 
 /** A `run` stand-in: match the command line, return canned output. */
@@ -44,6 +46,72 @@ test("the mode is read from the environment and unknown values fall back to auto
   assert.equal(parseMode({ AGENTBRIDGE_REMOTE: "tailscale" }), "tailscale");
   assert.equal(parseMode({ AGENTBRIDGE_REMOTE: "lan" }), "lan");
   assert.equal(parseMode({ AGENTBRIDGE_REMOTE: "nonsense" }), "auto");
+});
+
+test("the chooser lists only paths usable now and never enables or downloads", async () => {
+  const seen = [];
+  const providers = Object.fromEntries(AUTO_ORDER.map((id) => [id, {
+    label: id,
+    async probe(ctx) {
+      seen.push({
+        id,
+        allowEnable: ctx.allowEnable,
+        noDownload: ctx.env.AGENTBRIDGE_NO_DOWNLOAD,
+      });
+      if (id === "funnel") return { ready: true, detail: {} };
+      if (id === "tailscale") return { ready: true, detail: {} }; // no IPv4: not usable
+      return { ready: false, reason: "not configured" };
+    },
+    async ensure() {
+      throw new Error("probing must not create a tunnel");
+    },
+  }]));
+
+  const options = await probeRemoteOptions({ providers, env: {}, dataDir: "unused" });
+
+  assert.deepEqual(options.map((option) => option.id), ["funnel", "lan"]);
+  assert.equal(seen.every((item) => item.allowEnable === false), true);
+  assert.equal(seen.every((item) => item.noDownload === "1"), true);
+});
+
+test("a Funnel that only needs enabling is offered with setup guidance, not switched on", async () => {
+  let funnelProbes = 0;
+  const providers = Object.fromEntries(AUTO_ORDER.map((id) => [id, {
+    label: id,
+    async probe(ctx) {
+      if (id !== "funnel") return { ready: false, reason: "not configured" };
+      funnelProbes += 1;
+      return ctx.allowEnable === true
+        ? { ready: true, needsEnable: true, detail: {} }
+        : { ready: false, reason: "Funnel is not enabled for this node" };
+    },
+    async ensure() {
+      throw new Error("probing must not enable Funnel");
+    },
+  }]));
+
+  const options = await probeRemoteOptions({ providers, env: {}, dataDir: "unused" });
+  const funnel = options.find((option) => option.id === "funnel");
+
+  assert.equal(funnelProbes, 2);
+  assert.equal(funnel.needsEnable, true);
+  assert.match(funnel.label, /需先开启/);
+  assert.match(funnel.description, /按提示/);
+});
+
+test("a saved LAN choice keeps auto on the LAN", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "agentbridge-remote-lan-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  writeRemoteChoice(directory, "lan");
+
+  const decided = await resolveRemote({
+    env: {},
+    dataDir: directory,
+    verifyOrigin: false,
+    providers: {},
+  });
+
+  assert.equal(decided, null);
 });
 
 test("an explicit origin is used as-is and needs no key", async () => {
@@ -195,6 +263,58 @@ test("auto mode does not switch Funnel on behind the user's back", async () => {
   });
   assert.equal(decided, null, "with only Funnel available in auto mode, nothing should be enabled");
   assert.ok(!run.calls.some((call) => call.includes("--bg")));
+});
+
+test("a Funnel pointed at another local port is refused, not reused", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "bridge-funnel-target-"));
+  try {
+    const run = fakeRun([
+      ["status --json", TAILSCALE_ONLINE],
+      ["funnel status", { code: 0, stdout: "https://desktop-mq3a4tb.tailnet-abc.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:8788", stderr: "" }],
+    ]);
+    const decided = await resolveRemote({
+      verifyOrigin: false,
+      env: { AGENTBRIDGE_REMOTE: "funnel", AGENTBRIDGE_TAILSCALE: "tailscale" },
+      dataDir: dir,
+      port: "8787",
+      run,
+      exists: () => true,
+      log: () => {},
+    });
+    assert.equal(decided, null);
+    assert.ok(!run.calls.some((call) => call.includes("funnel --bg")), "must not silently repoint an existing Funnel");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Funnel can use an explicitly configured HTTPS port", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "bridge-funnel-port-"));
+  try {
+    const run = fakeRun([
+      ["status --json", TAILSCALE_ONLINE],
+      ["funnel status", { code: 1, stdout: "", stderr: "No funnel configuration" }],
+      ["funnel --bg", { code: 0, stdout: "", stderr: "" }],
+    ]);
+    const decided = await resolveRemote({
+      verifyOrigin: false,
+      env: {
+        AGENTBRIDGE_REMOTE: "funnel",
+        AGENTBRIDGE_TAILSCALE: "tailscale",
+        AGENTBRIDGE_FUNNEL_HTTPS_PORT: "8443",
+      },
+      dataDir: dir,
+      port: "8787",
+      run,
+      exists: () => true,
+      log: () => {},
+    });
+    assert.equal(decided.provider, "funnel");
+    assert.equal(decided.origin, "https://desktop-mq3a4tb.tailnet-abc.ts.net:8443");
+    assert.ok(run.calls.some((call) => call.includes("funnel --bg --https=8443 http://127.0.0.1:8787")), run.calls.join(" | "));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("ZeroTier is found from the adapter the phone would also reach", () => {

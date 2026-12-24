@@ -17,7 +17,7 @@ function remoteRequest({ key = null, cookie = null } = {}) {
   return [{ socket: { remoteAddress: "203.0.113.10" }, headers }, url];
 }
 
-test("hasAccessKey exempts loopback and accepts key via query, header, or cookie", () => {
+test("hasAccessKey exempts the admin surface and accepts key via query, header, or cookie", () => {
   const config = { accessKey: "gate-key" };
   const noKey = remoteRequest();
   assert.equal(hasAccessKey(...noKey, config), false);
@@ -31,7 +31,15 @@ test("hasAccessKey exempts loopback and accepts key via query, header, or cookie
 
   const loopback = remoteRequest();
   loopback[0].socket.remoteAddress = "127.0.0.1";
+  loopback[0].agentbridgeSurface = "admin";
   assert.equal(hasAccessKey(...loopback, config), true);
+
+  // A tunnel process also connects from loopback; that must not become an
+  // admin exemption on the public listener.
+  const proxied = remoteRequest();
+  proxied[0].socket.remoteAddress = "127.0.0.1";
+  proxied[0].agentbridgeSurface = "public";
+  assert.equal(hasAccessKey(...proxied, config), false);
 
   assert.equal(hasAccessKey(...noKey, { accessKey: null }), true);
 });

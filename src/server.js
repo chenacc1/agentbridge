@@ -1,11 +1,12 @@
 import http from "node:http";
 import path from "node:path";
 import { createHash, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile, stat, mkdir } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import QRCode from "qrcode";
-import { loadConfig, isLoopback } from "./config.js";
+import { loadConfig } from "./config.js";
 import { announceOriginChange } from "./origin-announcer.js";
 import { EventStore } from "./event-store.js";
 import { PairingManager } from "./pairing.js";
@@ -26,6 +27,13 @@ import { notificationLink, writeNotifyConfig } from "./config.js";
 
 const sourceDir = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(sourceDir, "../public");
+const BRIDGE_VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version ?? null;
+  } catch {
+    return null;
+  }
+})();
 
 // How much of the newest event stream a fresh page receives before it asks for
 // one conversation's history on demand.
@@ -81,7 +89,7 @@ async function openPairingImage(url, dataDir) {
     await mkdir(path.dirname(file), { recursive: true }).catch(() => undefined);
     await QRCode.toFile(file, url, { type: "png", margin: 2, width: 640, errorCorrectionLevel: "M" });
     const opener = process.platform === "win32"
-      ? ["cmd", ["/c", "start", "", file]]
+      ? ["rundll32.exe", ["url.dll,FileProtocolHandler", file]]
       : process.platform === "darwin" ? ["open", [file]] : ["xdg-open", [file]];
     const child = spawn(opener[0], opener[1], { detached: true, stdio: "ignore" });
     child.unref();
@@ -119,12 +127,40 @@ async function readJson(req, maxBytes = 64 * 1024) {
   }
 }
 
+function isAdminSurface(req) {
+  return req.agentbridgeSurface === "admin";
+}
+
+function requireAdminSurface(req) {
+  if (!isAdminSurface(req)) {
+    throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+  }
+}
+
+function cookieSecure(req, config) {
+  // A request arriving through Funnel/cloudflared on loopback is still a public
+  // HTTPS request: decide Secure from the listener surface, never from the peer
+  // address of the local proxy.
+  return config.secureCookies === true && req.agentbridgeSurface === "public";
+}
+
+function resolveAdminPort(config) {
+  if (Number.isInteger(config.adminPort)) return config.adminPort;
+  return config.port === 65535 ? 65534 : config.port + 1;
+}
+
 function requireSameOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return;
   let originHost;
   try { originHost = new URL(origin).host; } catch { originHost = ""; }
-  if (originHost !== req.headers.host) {
+  const allowed = new Set([String(req.headers.host ?? "")]);
+  // Tailscale Funnel/cloudflared may rewrite Host to the local upstream. The
+  // public origin is the only other host a public listener should accept.
+  if (req.agentbridgeSurface === "public" && req.agentbridgePublicOrigin) {
+    try { allowed.add(new URL(req.agentbridgePublicOrigin).host); } catch { /* ignore */ }
+  }
+  if (!allowed.has(originHost)) {
     throw Object.assign(new Error("Cross-origin state changes are not allowed"), { statusCode: 403 });
   }
 }
@@ -145,12 +181,14 @@ function keyMatches(presented, accessKey) {
   return timingSafeEqual(candidate, expected);
 }
 
-// When AGENTBRIDGE_ACCESS_KEY is set, every non-loopback request must carry the
+// When AGENTBRIDGE_ACCESS_KEY is set, every public-listener request must carry the
 // key (pairing-URL query param, x-agentbridge-key header, or the cookie set by
-// /api/access). Loopback traffic is exempt so local tooling keeps working.
+// /api/access). Only the scope of the local-admin listener is exempt.
 export function hasAccessKey(req, url, config) {
   if (!config.accessKey) return true;
-  if (isLoopback(req.socket.remoteAddress)) return true;
+  // Only the local-admin listener is exempt. A Funnel/cloudflared request also
+  // arrives from loopback, and must still present the key.
+  if (isAdminSurface(req)) return true;
   const presented = url.searchParams.get("key")
     ?? req.headers["x-agentbridge-key"]
     ?? parseCookies(req.headers.cookie).agentbridge_key;
@@ -301,6 +339,8 @@ async function serveStatic(res, pathname, search) {
   const files = {
     "/": ["index.html", "text/html; charset=utf-8"],
     "/pair": ["index.html", "text/html; charset=utf-8"],
+    "/enroll": ["enroll.html", "text/html; charset=utf-8"],
+    "/enroll.js": ["enroll.js", "text/javascript; charset=utf-8"],
     "/app.js": ["app.js", "text/javascript; charset=utf-8"],
     "/skin.js": ["skin.js", "text/javascript; charset=utf-8"],
     "/liquid-engine.js": ["liquid-engine.js", "text/javascript; charset=utf-8"],
@@ -400,6 +440,11 @@ export async function createBridge(options = {}) {
     attachments,
   });
   let currentPairing = pairing.createPairing(config.advertisedOrigin);
+  const enrollmentUrlOf = (ticket, ticketId) => (
+    `${config.advertisedOrigin}/enroll?ticket=${encodeURIComponent(ticket)}`
+    + `&ticketId=${encodeURIComponent(ticketId)}`
+    + (config.accessKey ? `&key=${encodeURIComponent(config.accessKey)}` : "")
+  );
   const dshQrTargets = new Map();
   let shuttingDown = false;
   let shutdownPromise = null;
@@ -409,16 +454,21 @@ export async function createBridge(options = {}) {
     shuttingDown = true;
     shutdownPromise = (async () => {
       await sessions.shutdown();
-      await new Promise((resolve, reject) => {
-        const forceClose = setTimeout(() => server.closeAllConnections?.(), 1_500);
+      const closeOne = (target) => new Promise((resolve, reject) => {
+        if (!target?.listening) {
+          resolve();
+          return;
+        }
+        const forceClose = setTimeout(() => target.closeAllConnections?.(), 1_500);
         forceClose.unref?.();
-        server.close((error) => {
+        target.close((error) => {
           clearTimeout(forceClose);
           if (error) reject(error);
           else resolve();
         });
-        server.closeIdleConnections?.();
+        target.closeIdleConnections?.();
       });
+      await Promise.all([closeOne(server), closeOne(publicServer)]);
       await options.onShutdown?.();
     })();
     return shutdownPromise;
@@ -443,7 +493,7 @@ export async function createBridge(options = {}) {
     });
   };
 
-  const server = http.createServer(async (req, res) => {
+  const handleRequest = async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host ?? "localhost"}`);
     try {
       if (req.method === "GET" && url.pathname === "/api/health") {
@@ -453,11 +503,16 @@ export async function createBridge(options = {}) {
         return json(res, shuttingDown ? 503 : 200, {
           ok: !shuttingDown,
           shuttingDown,
+          version: BRIDGE_VERSION,
           lastSeq: eventStore.lastSeq,
           advertisedOrigin: config.advertisedOrigin,
           accessKeyRequired: Boolean(config.accessKey),
           autostart: config.autostart === true,
           remoteProvider: config.remoteProvider,
+          ports: {
+            public: Number.isInteger(config.port) ? config.port : null,
+            admin: resolveAdminPort(config),
+          },
           // Why a notification did or did not arrive is otherwise invisible: the
           // console shows a button, the phone shows nothing, and the reason is a log
           // line nobody reads.
@@ -483,17 +538,17 @@ export async function createBridge(options = {}) {
         if (!keyMatches(body.key, config.accessKey)) {
           throw Object.assign(new Error("Access key is incorrect"), { statusCode: 401 });
         }
-        return json(res, 200, { ok: true }, { "set-cookie": accessKeyCookie(config.accessKey, config.secureCookies) });
+        return json(res, 200, { ok: true }, { "set-cookie": accessKeyCookie(config.accessKey, cookieSecure(req, config)) });
       }
 
       let localMatch;
       if (req.method === "GET" && (localMatch = url.pathname.match(/^\/api\/local\/dsh-desktop\/channels\/([^/]+)\/poll$/))) {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         return json(res, 200, dshDesktopChannels.poll(localMatch[1], requestToken(req), url.searchParams.get("after")));
       }
 
       if (req.method === "POST" && (localMatch = url.pathname.match(/^\/api\/local\/dsh-desktop\/channels\/([^/]+)\/events$/))) {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         // 1 MB keeps a busy session's event batches under the cap: the companion picks
         // batches by byte budget, and the events the phone actually displays are small.
         const body = await readJson(req, 1024 * 1024);
@@ -503,13 +558,13 @@ export async function createBridge(options = {}) {
       }
 
       if (req.method === "POST" && (localMatch = url.pathname.match(/^\/api\/local\/dsh-desktop\/channels\/([^/]+)\/interactions$/))) {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         const body = await readJson(req, 256 * 1024);
         return json(res, 202, await dshDesktopChannels.ingestInteractions(localMatch[1], requestToken(req), body.interactions));
       }
 
       if (req.method === "POST" && (localMatch = url.pathname.match(/^\/api\/local\/dsh-desktop\/channels\/([^/]+)\/results$/))) {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         const body = await readJson(req);
         return json(res, 202, dshDesktopChannels.complete(localMatch[1], requestToken(req), String(body.requestId ?? ""), body.result));
       }
@@ -518,7 +573,7 @@ export async function createBridge(options = {}) {
       // desktop's result panel is height-capped, so a 16-line code gets clipped and
       // cannot be scanned. The plugin saves this file and opens it in the image viewer.
       if (req.method === "GET" && (localMatch = url.pathname.match(/^\/api\/local\/dsh-desktop\/channels\/([^/]+)\/qr\.png$/))) {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         const pngTarget = dshQrTargets.get(localMatch[1]);
         if (!pngTarget || pngTarget.expiresAt <= Date.now()) throw Object.assign(new Error("Pairing QR has expired"), { statusCode: 410 });
         const png = await QRCode.toBuffer(pngTarget.url, { type: "png", margin: 2, width: 640, errorCorrectionLevel: "M" });
@@ -529,7 +584,7 @@ export async function createBridge(options = {}) {
       // The same QR as text, so /phone can print it straight into the conversation
       // instead of leaving a markdown image link that the command output never renders.
       if (req.method === "GET" && (localMatch = url.pathname.match(/^\/api\/local\/dsh-desktop\/channels\/([^/]+)\/qr\.txt$/))) {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         const asciiTarget = dshQrTargets.get(localMatch[1]);
         if (!asciiTarget || asciiTarget.expiresAt <= Date.now()) throw Object.assign(new Error("Pairing QR has expired"), { statusCode: 410 });
         // "utf8" renders with block characters and no ANSI escapes. The terminal
@@ -541,7 +596,7 @@ export async function createBridge(options = {}) {
       }
 
       if (req.method === "GET" && (localMatch = url.pathname.match(/^\/api\/local\/dsh-desktop\/channels\/([^/]+)\/qr\.svg$/))) {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         const target = dshQrTargets.get(localMatch[1]);
         if (!target || target.expiresAt <= Date.now()) throw Object.assign(new Error("Pairing QR has expired"), { statusCode: 410 });
         const svg = await QRCode.toString(target.url, { type: "svg", margin: 1, width: 320, errorCorrectionLevel: "M" });
@@ -550,7 +605,7 @@ export async function createBridge(options = {}) {
       }
 
       if (req.method === "GET" && (localMatch = url.pathname.match(/^\/api\/local\/pairings\/([^/]+)\/qr\.svg$/))) {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         const target = pairing.getPendingPairing(localMatch[1]);
         const svg = await QRCode.toString(target.url, { type: "svg", margin: 1, width: 320, errorCorrectionLevel: "M" });
         res.writeHead(200, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "no-store" });
@@ -558,26 +613,26 @@ export async function createBridge(options = {}) {
       }
 
       if (req.method === "GET" && url.pathname === "/api/bootstrap") {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         return json(res, 200, { machineName: config.machineName, pairing: currentPairing });
       }
 
       if (req.method === "GET" && url.pathname === "/api/pairing/qr.svg") {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         const svg = await QRCode.toString(currentPairing.url, { type: "svg", margin: 1, width: 320, errorCorrectionLevel: "M" });
         res.writeHead(200, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "no-store" });
         return res.end(svg);
       }
 
       if (req.method === "POST" && url.pathname === "/api/pairing/rotate") {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         requireSameOrigin(req);
         currentPairing = pairing.createPairing(config.advertisedOrigin);
         return json(res, 201, { pairing: currentPairing });
       }
 
       if (req.method === "POST" && url.pathname === "/api/local-session") {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         requireSameOrigin(req);
         const local = pairing.createSession("Desktop browser");
         return json(res, 201, { device: { id: local.id, deviceName: local.deviceName, expiresAt: local.expiresAt } }, {
@@ -589,7 +644,7 @@ export async function createBridge(options = {}) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/local/workspaces") {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         requireSameOrigin(req);
         const body = await readJson(req);
         const project = await registerLocalProject(workspaceCatalog, config.projects, body.path);
@@ -598,7 +653,7 @@ export async function createBridge(options = {}) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/local/phone") {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         requireSameOrigin(req);
         const body = await readJson(req);
         const project = await registerLocalProject(workspaceCatalog, config.projects, body.cwd);
@@ -622,7 +677,7 @@ export async function createBridge(options = {}) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/local/dsh-desktop/register") {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         requireSameOrigin(req);
         const body = await readJson(req, 1024 * 1024);
         const providerSessionId = String(body.sessionId ?? "");
@@ -687,7 +742,12 @@ export async function createBridge(options = {}) {
           dshDesktopChannels.revoke(registration.id);
           throw Object.assign(new Error("No AgentBridge session is bound to this conversation"), { statusCode: 404 });
         }
-        const device = reconnecting ? null : pairing.createSession("DSH Desktop /phone");
+        const hasPairedPhone = !reconnecting && typeof pairing.listPairedPhones === "function"
+          && pairing.listPairedPhones().length > 0;
+        // A new desktop conversation does not need to re-enroll the phone that
+        // already owns this computer. Leave the control lease empty so the
+        // existing phone can claim it when it opens the session link.
+        const device = reconnecting || hasPairedPhone ? null : pairing.createSession("DSH Desktop /phone");
         let session;
         try {
           session = await sessions.attach({
@@ -706,6 +766,15 @@ export async function createBridge(options = {}) {
           return json(res, 200, {
             session,
             reconnected: true,
+            project: { alias: project.alias, cwd: project.cwd },
+            channel,
+          });
+        }
+        if (hasPairedPhone) {
+          return json(res, 201, {
+            session,
+            paired: true,
+            attachUrl: `${config.advertisedOrigin}/?session=${encodeURIComponent(session.id)}`,
             project: { alias: project.alias, cwd: project.cwd },
             channel,
           });
@@ -737,7 +806,7 @@ export async function createBridge(options = {}) {
       // conversation is opened, and re-registers only these — a never-paired
       // conversation stays silent instead of appearing as a new session.
       if (req.method === "GET" && url.pathname === "/api/local/dsh-desktop/expected") {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         const providerSessionIds = [];
         for (const session of sessions.list()) {
           if (session.adapterId !== "deepseek-harness-desktop") continue;
@@ -753,7 +822,20 @@ export async function createBridge(options = {}) {
         requireAccessKey(req, url, config);
         requireSameOrigin(req);
         const body = await readJson(req);
-        const mobile = pairing.exchange(body.code, String(body.deviceName || "WeChat mobile").slice(0, 80));
+        const existing = pairing.authenticate(requestToken(req));
+        let mobile;
+        let reused = false;
+        if (existing && existing.kind !== "desktop") {
+          // The same already-paired phone scanned a fresh /phone QR. Keep its
+          // device identity and credential; only move it to the requested session.
+          const pending = pairing.getPendingPairing(body.code);
+          pairing.consumePairing(body.code);
+          mobile = { ...existing, targetSessionId: pending.targetSessionId };
+          reused = true;
+          if (pending.targetSessionId) pairing.setLastSession(existing.id, pending.targetSessionId);
+        } else {
+          mobile = pairing.exchange(body.code, String(body.deviceName || "WeChat mobile").slice(0, 80));
+        }
         if (mobile.targetSessionId) {
           await sessions.claimControl({
             sessionId: mobile.targetSessionId,
@@ -762,18 +844,38 @@ export async function createBridge(options = {}) {
             force: true,
           });
         }
-        return json(res, 201, {
+        return json(res, reused ? 200 : 201, {
           device: { id: mobile.id, deviceName: mobile.deviceName, expiresAt: mobile.expiresAt },
           targetSessionId: mobile.targetSessionId,
+          reused,
         }, {
-          "set-cookie": sessionCookie(mobile.token, config.secureCookies, config.sessionTtlMs),
+          ...(reused ? {} : { "set-cookie": sessionCookie(mobile.token, cookieSecure(req, config), config.sessionTtlMs) }),
+        });
+      }
+
+      // A new phone redeems a short-lived ticket created by an already-paired
+      // phone. The ticket is the authorization; no old cookie is copied.
+      if (req.method === "POST" && url.pathname === "/api/devices/enroll") {
+        requireAccessKey(req, url, config);
+        requireSameOrigin(req);
+        const body = await readJson(req);
+        const device = pairing.redeemEnrollmentTicket(
+          String(body.ticketId ?? ""),
+          String(body.ticket ?? ""),
+          String(body.deviceName || "New phone").slice(0, 80),
+        );
+        return json(res, 201, {
+          device: { id: device.id, deviceName: device.deviceName, expiresAt: device.expiresAt },
+          targetSessionId: device.lastSessionId,
+        }, {
+          "set-cookie": sessionCookie(device.token, cookieSecure(req, config), config.sessionTtlMs),
         });
       }
 
       // This is deliberately not a pairing QR. It only opens the stable app
       // address, where an already-paired phone can use its existing cookie.
       if (req.method === "GET" && url.pathname === "/api/return-qr.svg") {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         const entryUrl = `${config.advertisedOrigin}/${config.accessKey ? `?key=${encodeURIComponent(config.accessKey)}` : ""}`;
         const image = await QRCode.toString(entryUrl, { type: "svg", margin: 1, width: 320, errorCorrectionLevel: "M" });
         res.writeHead(200, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "no-store" });
@@ -793,7 +895,7 @@ export async function createBridge(options = {}) {
       // this process. The token lives in the bridge's data directory, which keeps
       // it out of the command line and out of the logs.
       if (req.method === "POST" && url.pathname === "/api/local/autostart/shutdown") {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         if (!config.autostartToken || !keyMatches(req.headers["x-agentbridge-autostart"], config.autostartToken)) {
           throw Object.assign(new Error("Autostart token required"), { statusCode: 401 });
         }
@@ -825,13 +927,37 @@ export async function createBridge(options = {}) {
       if (typeof pairing.renewIfNeeded === "function" && pairing.renewIfNeeded(device.id)) {
         res.renewCookie = sessionCookie(
           requestToken(req),
-          config.secureCookies && !isLoopback(req.socket.remoteAddress),
+          cookieSecure(req, config),
           config.sessionTtlMs,
         );
       }
 
       if (req.method === "GET" && url.pathname === "/api/devices") {
         return json(res, 200, { devices: pairing.listDevices(), currentDeviceId: device.id });
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/devices/enroll-ticket/qr.svg") {
+        const ticketId = String(url.searchParams.get("ticketId") ?? "");
+        const entry = pairing.getEnrollmentTicket(ticketId, device.id);
+        const image = await QRCode.toString(enrollmentUrlOf(entry.ticket, entry.ticketId), {
+          type: "svg",
+          margin: 1,
+          width: 420,
+          errorCorrectionLevel: "M",
+        });
+        res.writeHead(200, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "no-store" });
+        return res.end(image);
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/devices/enroll-ticket") {
+        requireSameOrigin(req);
+        const ticket = pairing.createEnrollmentTicket(device.id);
+        return json(res, 201, {
+          ticketId: ticket.ticketId,
+          url: enrollmentUrlOf(ticket.ticket, ticket.ticketId),
+          qrImageUrl: `/api/devices/enroll-ticket/qr.svg?ticketId=${encodeURIComponent(ticket.ticketId)}`,
+          expiresAt: ticket.expiresAt,
+        });
       }
 
       if (req.method === "GET" && url.pathname === "/api/workspaces") {
@@ -970,7 +1096,7 @@ export async function createBridge(options = {}) {
       if (req.method === "POST") requireSameOrigin(req);
       let match;
       if (req.method === "POST" && url.pathname === "/api/local/shutdown") {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         refuseWhenBusy();
         shuttingDown = true;
         json(res, 202, { accepted: true, message: "AgentBridge 正在安全停止" });
@@ -987,12 +1113,12 @@ export async function createBridge(options = {}) {
         const targetId = decodeURIComponent(match[1]);
         if (!pairing.revoke(targetId)) throw Object.assign(new Error("Device not found"), { statusCode: 404 });
         const headers = targetId === device.id
-          ? { "set-cookie": `agentbridge_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${config.secureCookies && !isLoopback(req.socket.remoteAddress) ? "; Secure" : ""}` }
+          ? { "set-cookie": `agentbridge_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${cookieSecure(req, config) ? "; Secure" : ""}` }
           : {};
         return json(res, 200, { revoked: true }, headers);
       }
       if (req.method === "POST" && url.pathname === "/api/local/notify-test") {
-        if (!isLoopback(req.socket.remoteAddress)) throw Object.assign(new Error("Local access only"), { statusCode: 403 });
+        requireAdminSurface(req);
         const result = await notifier.send("notify.test", {}, {
           machineName: config.machineName,
           sessionTitle: "通知链路测试",
@@ -1109,10 +1235,25 @@ export async function createBridge(options = {}) {
       if (!res.headersSent) errorResponse(res, error);
       else res.end();
     }
-  });
+  };
+
+  const handlerFor = (surface) => (req, res) => {
+    req.agentbridgeSurface = surface;
+    if (surface === "public") req.agentbridgePublicOrigin = config.advertisedOrigin;
+    return handleRequest(req, res);
+  };
+
+  // `server` keeps the historical name for tests and embedders that only start
+  // one listener. It is the loopback-only local-admin listener. Public traffic
+  // uses `publicServer`, which refuses every admin-only route even when the
+  // request arrives from 127.0.0.1 through a tunnel process.
+  const server = http.createServer(handlerFor("admin"));
+  const publicServer = http.createServer(handlerFor("public"));
 
   return {
     server,
+    publicServer,
+    adminServer: server,
     config,
     eventStore,
     pairing,
@@ -1130,11 +1271,26 @@ export async function createBridge(options = {}) {
 
 export async function startBridge() {
   const bridge = await createBridge();
-  await new Promise((resolve, reject) => {
-    bridge.server.once("error", reject);
-    bridge.server.listen(bridge.config.port, bridge.config.host, resolve);
+  const adminPort = resolveAdminPort(bridge.config);
+  const listen = (server, port, host) => new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, resolve);
   });
-  console.log(`AgentBridge running at http://127.0.0.1:${bridge.config.port}`);
+  // Start the public listener first so tunnel targets get an answer as soon as
+  // they connect; the admin listener is always loopback-only.
+  try {
+    await listen(bridge.publicServer, bridge.config.port, bridge.config.host);
+    await listen(bridge.server, adminPort, "127.0.0.1");
+  } catch (error) {
+    for (const target of [bridge.publicServer, bridge.server]) {
+      if (!target.listening) continue;
+      target.closeAllConnections?.();
+      await new Promise((resolve) => target.close(() => resolve()));
+    }
+    throw error;
+  }
+  console.log(`AgentBridge public: http://${bridge.config.host}:${bridge.config.port}`);
+  console.log(`AgentBridge admin:  http://127.0.0.1:${adminPort}`);
   if (bridge.config.remoteProvider) {
     console.log(`Remote path: ${bridge.config.remoteProvider} → ${bridge.config.advertisedOrigin}`);
   }

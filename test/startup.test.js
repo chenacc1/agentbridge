@@ -7,6 +7,7 @@ test("Windows launcher health-checks, prevents duplicate starts, and waits for r
   const installer = await readFile(new URL("../scripts/install-agentbridge-shortcut.ps1", import.meta.url), "utf8");
   const shortcut = await readFile(new URL("../启动 AgentBridge.cmd", import.meta.url), "utf8");
   const remoteShortcut = await readFile(new URL("../启动 AgentBridge 远程模式.cmd", import.meta.url), "utf8");
+  const funnelShortcut = await readFile(new URL("../启动 AgentBridge Tailscale Funnel 远程模式.cmd", import.meta.url), "utf8");
 
   assert.match(launcher, /api\/health/);
   assert.match(launcher, /Get-NetTCPConnection/);
@@ -14,6 +15,7 @@ test("Windows launcher health-checks, prevents duplicate starts, and waits for r
   assert.match(launcher, /RedirectStandardError/);
   assert.match(launcher, /command\.Definition/);
   assert.match(launcher, /\[switch\]\$Tailscale/);
+  assert.match(launcher, /\[switch\]\$Funnel/);
   assert.match(launcher, /tailscale[^\r\n]*status[^\r\n]*--json/i);
   assert.match(launcher, /tailscale[^\r\n]*ip[^\r\n]*-4/i);
   assert.match(launcher, /tailscale set --operator=/i);
@@ -25,6 +27,8 @@ test("Windows launcher health-checks, prevents duplicate starts, and waits for r
   assert.match(installer, /AgentBridge Remote\.lnk/);
   assert.match(shortcut, /start-agentbridge\.ps1/i);
   assert.match(remoteShortcut, /-Tailscale/i);
+  assert.match(funnelShortcut, /-Funnel/i);
+  assert.match(funnelShortcut, /start-agentbridge\.ps1/i);
 });
 
 test("Windows safe-stop entry uses the authenticated local shutdown API and never force-kills", async () => {

@@ -1,5 +1,5 @@
 // Probe the running bridge for DSH Desktop session state. Usage: node scripts/probe-dsh-sessions.mjs
-const origin = "http://127.0.0.1:8787";
+const origin = String(process.env.AGENTBRIDGE_ORIGIN ?? "http://127.0.0.1:8788").replace(/\/$/, "");
 const local = await fetch(`${origin}/api/local-session`, { method: "POST", headers: { origin } });
 const cookie = local.headers.get("set-cookie")?.split(";")[0] ?? "";
 const state = await (await fetch(`${origin}/api/state`, { headers: { cookie, origin } })).json();

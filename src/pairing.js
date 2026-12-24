@@ -2,18 +2,35 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+export const ENROLLMENT_TTL_MS = 5 * 60 * 1000;
+
 function digest(value) {
   return createHash("sha256").update(value).digest();
+}
+
+function inferDeviceKind(name) {
+  return ["DSH Desktop /phone", "Desktop browser", "Local launcher"].includes(String(name))
+    ? "desktop"
+    : "phone";
 }
 
 export class PairingManager {
   #pairings = new Map();
   #sessions = new Map();
+  #enrollmentTickets = new Map();
   #storePath;
 
-  constructor({ pairingTtlMs, sessionTtlMs, now = () => Date.now(), storePath = null, accessKey = null }) {
+  constructor({
+    pairingTtlMs,
+    sessionTtlMs,
+    enrollmentTtlMs = ENROLLMENT_TTL_MS,
+    now = () => Date.now(),
+    storePath = null,
+    accessKey = null,
+  }) {
     this.pairingTtlMs = pairingTtlMs;
     this.sessionTtlMs = sessionTtlMs;
+    this.enrollmentTtlMs = enrollmentTtlMs;
     this.now = now;
     this.accessKey = accessKey || null;
     this.#storePath = storePath;
@@ -55,14 +72,31 @@ export class PairingManager {
     };
   }
 
-  createSession(deviceName, { lastSessionId = null } = {}) {
+  /** Mark a one-time pairing as used without minting a device. */
+  consumePairing(id) {
+    const pairing = this.getPendingPairing(id);
+    this.#pairings.get(id).state = "used";
+    return { targetSessionId: pairing.targetSessionId };
+  }
+
+  createSession(deviceName, { lastSessionId = null, enrolledBy = null, kind = inferDeviceKind(deviceName) } = {}) {
     const token = randomBytes(32).toString("base64url");
     const id = randomUUID();
     const createdAt = this.now();
     const expiresAt = createdAt + this.sessionTtlMs;
-    this.#sessions.set(id, { id, digest: digest(token), deviceName, createdAt, expiresAt, lastSessionId, revoked: false });
+    this.#sessions.set(id, {
+      id,
+      digest: digest(token),
+      deviceName,
+      createdAt,
+      expiresAt,
+      lastSessionId,
+      enrolledBy,
+      kind,
+      revoked: false,
+    });
     this.#persist();
-    return { id, token, deviceName, expiresAt, lastSessionId };
+    return { id, token, deviceName, expiresAt, lastSessionId, enrolledBy, kind };
   }
 
   authenticate(token) {
@@ -75,6 +109,8 @@ export class PairingManager {
           deviceName: session.deviceName,
           expiresAt: session.expiresAt,
           lastSessionId: session.lastSessionId ?? null,
+          enrolledBy: session.enrolledBy ?? null,
+          kind: session.kind ?? inferDeviceKind(session.deviceName),
         };
       }
     }
@@ -85,8 +121,8 @@ export class PairingManager {
    * Push a still-valid session's expiry back to a full TTL once it is past the
    * halfway point of its window.
    *
-   * A phone that opens the console every day should not be asked to scan a QR
-   * again just because the original 3-day window ran out: renewal keeps a used
+   * A phone that opens the console regularly should not be asked to scan a QR
+   * again just because the original idle window ran out: renewal keeps a used
    * device paired for as long as it keeps being used, while an idle session
    * still dies on schedule. Only the holder of a valid token reaches this
    * (callers authenticate first), and the extension never exceeds one TTL from
@@ -106,10 +142,73 @@ export class PairingManager {
     return { expiresAt: session.expiresAt };
   }
 
+  #issuerLive(id) {
+    const issuer = this.#sessions.get(id);
+    return Boolean(issuer && !issuer.revoked && issuer.expiresAt > this.now());
+  }
+
+  #pruneEnrollmentTickets() {
+    const now = this.now();
+    for (const [id, ticket] of this.#enrollmentTickets) {
+      if (ticket.expiresAt <= now) this.#enrollmentTickets.delete(id);
+    }
+  }
+
+  /**
+   * A paired phone asks the host for a short-lived ticket another phone can
+   * redeem. The ticket is a bearer secret, single-use, and dies with its issuer.
+   */
+  createEnrollmentTicket(issuedBy) {
+    this.#pruneEnrollmentTickets();
+    const issuer = this.#sessions.get(issuedBy);
+    if (!issuer || issuer.revoked || issuer.expiresAt <= this.now()) {
+      throw Object.assign(new Error("This device is no longer paired"), { statusCode: 401 });
+    }
+    const ticketId = randomBytes(16).toString("base64url");
+    const ticket = randomBytes(32).toString("base64url");
+    const expiresAt = this.now() + this.enrollmentTtlMs;
+    this.#enrollmentTickets.set(ticketId, {
+      ticketId,
+      ticket,
+      ticketDigest: digest(ticket),
+      issuedBy,
+      expiresAt,
+      lastSessionId: issuer.lastSessionId ?? null,
+    });
+    return { ticketId, ticket, expiresAt };
+  }
+
+  /** Let the issuing phone render the QR for a still-pending ticket. */
+  getEnrollmentTicket(ticketId, issuedBy) {
+    this.#pruneEnrollmentTickets();
+    const entry = this.#enrollmentTickets.get(ticketId);
+    if (!entry || entry.expiresAt <= this.now() || entry.issuedBy !== issuedBy || !this.#issuerLive(issuedBy)) {
+      throw Object.assign(new Error("Enrollment ticket is invalid or expired"), { statusCode: 410 });
+    }
+    return { ...entry };
+  }
+
+  redeemEnrollmentTicket(ticketId, ticket, deviceName, { lastSessionId = null } = {}) {
+    this.#pruneEnrollmentTickets();
+    const entry = this.#enrollmentTickets.get(ticketId);
+    const invalid = () => Object.assign(new Error("Enrollment ticket is invalid, expired, or already used"), { statusCode: 410 });
+    if (!entry || entry.expiresAt <= this.now() || !this.#issuerLive(entry.issuedBy)) throw invalid();
+    const candidate = digest(String(ticket ?? ""));
+    if (!timingSafeEqual(candidate, entry.ticketDigest)) throw invalid();
+    this.#enrollmentTickets.delete(ticketId);
+    return this.createSession(deviceName, {
+      lastSessionId: lastSessionId ?? entry.lastSessionId ?? null,
+      enrolledBy: entry.issuedBy,
+    });
+  }
+
   revoke(id) {
     const session = this.#sessions.get(id);
     if (!session || session.revoked) return false;
     session.revoked = true;
+    for (const [ticketId, ticket] of this.#enrollmentTickets) {
+      if (ticket.issuedBy === id) this.#enrollmentTickets.delete(ticketId);
+    }
     this.#persist();
     return true;
   }
@@ -124,7 +223,13 @@ export class PairingManager {
         createdAt: session.createdAt ?? null,
         expiresAt: session.expiresAt,
         lastSessionId: session.lastSessionId ?? null,
+        enrolledBy: session.enrolledBy ?? null,
+        kind: session.kind ?? inferDeviceKind(session.deviceName),
       }));
+  }
+
+  listPairedPhones() {
+    return this.listDevices().filter((device) => device.kind === "phone");
   }
 
   setLastSession(id, lastSessionId) {
@@ -149,6 +254,8 @@ export class PairingManager {
         createdAt: session.createdAt ?? null,
         expiresAt: session.expiresAt,
         lastSessionId: session.lastSessionId ?? null,
+        enrolledBy: session.enrolledBy ?? null,
+        kind: session.kind ?? inferDeviceKind(session.deviceName),
       }));
     try {
       mkdirSync(path.dirname(this.#storePath), { recursive: true });
@@ -182,6 +289,8 @@ export class PairingManager {
           createdAt: record.createdAt ?? null,
           expiresAt: record.expiresAt,
           lastSessionId: record.lastSessionId ?? null,
+          enrolledBy: record.enrolledBy ?? null,
+          kind: record.kind ?? inferDeviceKind(record.deviceName),
           revoked: false,
         });
       } catch {

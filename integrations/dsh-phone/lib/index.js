@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -88,7 +88,7 @@ function apiProxyOf(ctx) {
     return null;
   }
 }
-const DEFAULT_ORIGIN = "http://127.0.0.1:8787";
+const DEFAULT_PUBLIC_PORT = 8787;
 const POLL_DELAY_MS = 800;
 const EVENT_BATCH_DELAY_MS = 120;
 const APPROVAL_PREFIX = "approval:";
@@ -106,7 +106,7 @@ const EVENT_STRING_CLIP = 2_048;
 // Bumped whenever the integration gains something the phone relies on. The bridge
 // compares it with the version it needs, because this file is *copied* into the DSH
 // profile: changing the repository does nothing until install:dsh-phone runs again.
-const INTEGRATION_VERSION = 6;
+const INTEGRATION_VERSION = 7;
 // Reconnect pacing. The first attempt is immediate (a bridge restart is usually already
 // over by the time the next poll fails), then it backs off to `RECONNECT_MAX_MS`.
 const RECONNECT_MIN_MS = 1_000;
@@ -218,9 +218,51 @@ async function bridgeIsReady(origin) {
   return (await bridgeHealth(origin)) !== null;
 }
 
-/** Where the plugin itself talks to the bridge. Always loopback. */
+/**
+ * The version of the bridge package now on disk.
+ *
+ * The plugin starts the bridge as a detached process, so replacing the package
+ * while DSH stays open — or restarting DSH, which keeps an already-healthy child —
+ * used to leave the old code running indefinitely. That is how a fixed QR opening
+ * path kept flashing terminal windows after the package said it was fixed.
+ */
+function installedBridgeVersion() {
+  const entry = bridgeServerEntry();
+  if (!entry) return null;
+  try {
+    const manifest = path.join(path.dirname(path.dirname(entry)), "package.json");
+    const version = JSON.parse(readFileSync(manifest, "utf8")).version;
+    return typeof version === "string" && version ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+function publicPort() {
+  const parsed = Number.parseInt(process.env.AGENTBRIDGE_PORT ?? String(DEFAULT_PUBLIC_PORT), 10);
+  return Number.isInteger(parsed) && parsed > 0 && parsed < 65535 ? parsed : DEFAULT_PUBLIC_PORT;
+}
+
+function adminPort() {
+  const fallback = publicPort() + 1;
+  const parsed = Number.parseInt(process.env.AGENTBRIDGE_ADMIN_PORT ?? String(fallback), 10);
+  return Number.isInteger(parsed) && parsed > 0 && parsed < 65535 ? parsed : fallback;
+}
+
+/** Where the plugin itself talks to the bridge. Always loopback, admin listener. */
 function localOrigin() {
-  return String(process.env.AGENTBRIDGE_ORIGIN || DEFAULT_ORIGIN).replace(/\/$/, "");
+  if (process.env.AGENTBRIDGE_ORIGIN) {
+    const configured = String(process.env.AGENTBRIDGE_ORIGIN).replace(/\/$/, "");
+    try {
+      // Compatibility: older releases documented AGENTBRIDGE_ORIGIN as the
+      // public port. With split listeners that is no longer the admin API.
+      if (new URL(configured).port === String(publicPort())) return `http://127.0.0.1:${adminPort()}`;
+    } catch {
+      // Keep the configured value and let health-check logging explain it.
+    }
+    return configured;
+  }
+  return `http://127.0.0.1:${adminPort()}`;
 }
 
 /**
@@ -247,7 +289,11 @@ function autoStartAllowed() {
  * diagnose from the outside.
  */
 async function startBridge(origin, log = () => {}, extraEnv = {}) {
-  if (await bridgeIsReady(origin)) return true;
+  const health = await bridgeHealth(origin);
+  if (health) {
+    const replaced = await replaceStaleBridge(origin, health, log);
+    if (!replaced || await bridgeIsReady(origin)) return true;
+  }
   if (!autoStartAllowed()) {
     log("auto-start disabled for this process");
     return false;
@@ -258,18 +304,20 @@ async function startBridge(origin, log = () => {}, extraEnv = {}) {
     return false;
   }
 
-  let port;
   try {
-    port = new URL(origin).port || "8787";
+    new URL(origin);
   } catch {
     log(`auto-start skipped: ${origin} is not a usable origin`);
     return false;
   }
 
+  if (!(await clearLegacyBridge(log))) return false;
+
   const dataDir = process.env.AGENTBRIDGE_DATA_DIR || path.join(homedir(), ".agentbridge");
   const env = {
     ...process.env,
-    AGENTBRIDGE_PORT: process.env.AGENTBRIDGE_PORT || port,
+    AGENTBRIDGE_PORT: String(publicPort()),
+    AGENTBRIDGE_ADMIN_PORT: String(adminPort()),
     AGENTBRIDGE_DATA_DIR: dataDir,
     // Marks this child as the plugin's own, so a later launch may stop it to pick
     // up a new address. A bridge the user started by hand never gets this flag.
@@ -364,19 +412,37 @@ function bridgeDataDir() {
  * Returns null when the machine should stay on the LAN — an explicit opt-out or
  * nothing that could be brought up — and that is logged, never thrown.
  */
-async function resolveRemoteOrigin(log) {
+async function resolveRemoteOrigin(log, forcedMode = null) {
   const { resolveRemote } = await remote();
-  const origin = localOrigin();
-  let port;
-  try {
-    port = new URL(origin).port || "8787";
-  } catch {
-    log(`remote mode skipped: ${origin} is not a usable local origin`);
-    return null;
-  }
-  const decided = await resolveRemote({ env: process.env, dataDir: bridgeDataDir(), port, log });
+  const env = forcedMode ? { ...process.env, AGENTBRIDGE_REMOTE: forcedMode } : process.env;
+  const decided = await resolveRemote({ env, dataDir: bridgeDataDir(), port: String(publicPort()), log });
   if (!decided) return null;
   return { ...decided, how: decided.detail ?? decided.provider };
+}
+
+/** Whether an origin is a local/private address rather than a public tunnel. */
+function isPrivateOrigin(origin) {
+  try {
+    const host = new URL(origin).hostname;
+    return host === "localhost"
+      || host === "127.0.0.1"
+      || /^10\./.test(host)
+      || /^192\.168\./.test(host)
+      || /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+      || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host);
+  } catch {
+    return false;
+  }
+}
+
+function localOnlyEnv() {
+  // clear() is not available for an inherited environment, but an empty value
+  // makes the bridge ignore each inherited public-address setting.
+  return {
+    AGENTBRIDGE_PUBLIC_ORIGIN: "",
+    AGENTBRIDGE_REMOTE_PROVIDER: "",
+    AGENTBRIDGE_ACCESS_KEY: "",
+  };
 }
 
 /**
@@ -421,6 +487,70 @@ async function stopBridge(origin, log) {
   return false;
 }
 
+/**
+ * Replace a bridge this plugin started when its build is behind the installed package.
+ *
+ * A bridge the user launched themselves is never touched: only `autostart: true`
+ * authorises a restart. An active Agent turn also keeps the running bridge —
+ * `stopBridge` returns false on 409, so the turn is never cut in half.
+ */
+async function replaceStaleBridge(origin, health, log) {
+  const installed = installedBridgeVersion();
+  if (!installed) return false;
+  const running = typeof health.version === "string" && health.version ? health.version : null;
+  if (running === installed) return false;
+  if (health.autostart !== true) {
+    log(
+      `a bridge at ${origin} is running ${running ?? "code of unknown version"}; `
+      + `the installed bridge is ${installed}, but the running one was not started by the plugin, so it is left alone`,
+    );
+    return false;
+  }
+  log(`restarting the plugin's bridge at ${origin} to load ${installed} (running ${running ?? "an older build"})`);
+  if (!(await stopBridge(origin, log))) return false;
+  // The shutdown response is sent before the listening socket finishes closing.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  return true;
+}
+
+/**
+ * Stop the bridge left behind by a pre-split-listener version.
+ *
+ * Before 0.3.0, the plugin started the bridge on the public port and treated
+ * that same port as its admin endpoint. Restarting DSH Desktop reloads the
+ * plugin but does not stop that detached process. The new plugin then tries to
+ * start a bridge that also listens on the public port and fails with
+ * EADDRINUSE, leaving the admin port (8788) empty.
+ *
+ * Only an idle bridge that says it was autostarted by the plugin is stopped.
+ * A manually launched bridge, or one with a running Agent turn, is left alone;
+ * the caller logs the reason and does not try to spawn a second bridge.
+ */
+async function clearLegacyBridge(log = () => {}) {
+  const legacyOrigin = `http://127.0.0.1:${publicPort()}`;
+  if (legacyOrigin === localOrigin()) return true;
+  const health = await bridgeHealth(legacyOrigin);
+  if (!health) return true;
+  // New bridges publish both listener ports. Do not mistake a half-started
+  // split-listener bridge for the old single-port shape.
+  if (health.ports?.public || health.ports?.admin) {
+    log("a newer bridge is already answering on the public port; leaving it alone");
+    return false;
+  }
+  if (typeof health.advertisedOrigin !== "string") return true;
+  if (health.autostart !== true) {
+    log(`an older bridge on ${legacyOrigin} was not started by the plugin; stop it before retrying`);
+    return false;
+  }
+  log(`stopping an older bridge on ${legacyOrigin} before starting the split-listener bridge`);
+  const stopped = await stopBridge(legacyOrigin, log);
+  if (!stopped) return false;
+  // The shutdown response is sent before the listening socket finishes closing.
+  // Leave a short gap so the replacement's bind does not race the old socket.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  return true;
+}
+
 function remoteEnv(remote) {
   return {
     AGENTBRIDGE_PUBLIC_ORIGIN: remote.origin,
@@ -456,23 +586,44 @@ async function bringUpBridge(log) {
  * keeps opening them would be worse than a stale address the user can fix by
  * restarting the desktop.
  */
-async function applyRemoteAddress(origin, log) {
+async function applyRemoteAddress(origin, log, forcedMode = null) {
   const health = await bridgeHealth(origin);
-  if (!health) return "no-bridge"; // startBridge already logged why nothing came up.
-
-  const remote = await resolveRemoteOrigin(log);
-  if (!remote) return "no-path";
-  if (health.advertisedOrigin === remote.origin && (!remote.accessKey || health.accessKeyRequired === true)) {
-    return "done";
+  if (!health) {
+    if (!forcedMode) return "no-bridge"; // startBridge already logged why nothing came up.
+    const remote = forcedMode === "lan" ? null : await resolveRemoteOrigin(log, forcedMode);
+    if (forcedMode !== "lan" && !remote) return "no-path";
+    const extraEnv = forcedMode === "lan" ? localOnlyEnv() : remoteEnv(remote);
+    if (await startBridge(origin, log, extraEnv)) {
+      log(forcedMode === "lan" ? "remote mode cleared: using this Wi-Fi only" : `remote mode ready: ${remote.origin} (via ${remote.how})`);
+      return "done";
+    }
+    return "start-failed";
   }
+
+  const remote = forcedMode === "lan" ? null : await resolveRemoteOrigin(log, forcedMode);
+  if (forcedMode !== "lan" && !remote) return "no-path";
+  const alreadyLocal = forcedMode === "lan" && !health.remoteProvider && isPrivateOrigin(health.advertisedOrigin);
+  const alreadyRemote = forcedMode !== "lan"
+    && health.advertisedOrigin === remote.origin
+    && (!remote.accessKey || health.accessKeyRequired === true);
+  if (alreadyLocal || alreadyRemote) return "done";
   if (health.autostart !== true) {
     log(
       `the bridge already running at ${origin} was not started by this plugin, so its address cannot be changed. `
-      + `Stop it (or close it and restart DSH Desktop) to switch to ${remote.origin}.`,
+      + `Stop it (or close it and restart DSH Desktop) to switch${remote ? ` to ${remote.origin}` : " it"}.`,
     );
     return "foreign-bridge";
   }
   if (!(await stopBridge(origin, log))) return "stop-failed";
+  if (forcedMode === "lan") {
+    if (await startBridge(origin, log, localOnlyEnv())) {
+      log("remote mode cleared: using this Wi-Fi only");
+      return "done";
+    }
+    log("the bridge did not come up without a public address, restarting it with the previous setup");
+    await startBridge(origin, log);
+    return "start-failed";
+  }
   if (await startBridge(origin, log, remoteEnv(remote))) {
     log(`remote mode ready: ${remote.origin} (via ${remote.how})`);
     return "done";
@@ -480,6 +631,65 @@ async function applyRemoteAddress(origin, log) {
   log("the bridge did not come up with the public address, restarting it on this Wi-Fi only");
   await startBridge(origin, log);
   return "start-failed";
+}
+
+/**
+ * Ask the user which currently usable path /phone should use.
+ *
+ * The probe itself never creates a tunnel or downloads cloudflared. A Funnel
+ * that is not enabled yet is shown with "需先开启"; selecting it returns setup
+ * guidance instead of switching. Other paths that need setup (an unconfigured
+ * named tunnel, a missing cloudflared) are left out. The LAN is always included.
+ */
+async function chooseRemoteMode(ctx, agent, signal, log) {
+  const userQuestions = typeof ctx.get === "function" ? ctx.get("userQuestions") : ctx.userQuestions;
+  if (!userQuestions || typeof userQuestions.ask !== "function") return { skipped: true };
+  const { probeRemoteOptions } = await remote();
+  const health = await bridgeHealth(localOrigin()).catch(() => null);
+  const current = health?.remoteProvider
+    ?? (health && isPrivateOrigin(health.advertisedOrigin) ? "lan" : null);
+  const options = await probeRemoteOptions({
+    env: process.env,
+    dataDir: bridgeDataDir(),
+    port: String(publicPort()),
+  });
+  if (!options.length) return { skipped: true };
+  try {
+    const answer = await userQuestions.ask({
+      agent,
+      signal,
+      questions: [{
+        id: "remote-mode",
+        header: "手机访问方式",
+        question: "选择一个手机访问方式。标有“需先开启”的方式会先给出配置步骤，不会立即切换；其他方式确认后会重启 Bridge 并生成配对二维码。",
+        options: options.map((option) => ({
+          label: option.label,
+          description: `${option.description}${option.id === current ? "（当前正在使用）" : ""}`,
+        })),
+        multiSelect: false,
+      }],
+    });
+    const selected = answer?.answers?.find((item) => item.id === "remote-mode")?.selected?.[0];
+    const chosen = options.find((option) => option.label === selected);
+    if (!chosen) return { skipped: false, cancelled: true };
+    return { skipped: false, mode: chosen.id, ...(chosen.needsEnable === true ? { needsSetup: true } : {}) };
+  } catch (error) {
+    if (signal?.aborted || error?.code === "ASK_ABORTED") return { skipped: false, cancelled: true };
+    log(`could not show the remote-path chooser: ${textFromError(error)}`);
+    return { skipped: true };
+  }
+}
+
+function funnelSetupGuide() {
+  return [
+    "Tailscale Funnel 还没有开启，这次没有切换手机访问方式。",
+    "1. 让 tailnet 允许 Funnel：打开 https://login.tailscale.com/admin/acls → Access controls → Funnel → Add Funnel to policy。也可以直接执行第 2 步，Tailscale 会弹出授权页，并自动往策略文件里写入这个权限。",
+    "2. 以管理员身份打开 PowerShell，执行：\n& \"C:\\Program Files\\Tailscale\\tailscale.exe\" funnel --bg --https=443 http://127.0.0.1:8787\n如果浏览器弹出 Funnel 授权页，点允许。",
+    "3. 运行 tailscale funnel status，确认输出里出现 Funnel on。",
+    "4. 回到 DSH 重新输入 /phone，选择 Tailscale Funnel；确认后插件才会切换 Bridge 并打开管理页。",
+    "目标地址必须是 8787（Bridge 的公网端口），不是 8788（管理端口）。Funnel 还需要 MagicDNS 和 HTTPS 证书；如果命令提示 Funnel 未开启，先完成第 1 步。",
+    "配置说明：https://github.com/chenacc1/agentbridge#tailscale-funnel-首次配置",
+  ].join("\n\n");
 }
 
 function clipped(value, limit) {
@@ -599,13 +809,45 @@ async function openQrImage(svgUrl) {
     const file = path.join(dir, "phone-qr.png");
     writeFileSync(file, bytes);
     const opener = process.platform === "win32"
-      ? ["cmd", ["/c", "start", "", file]]
+      ? ["rundll32.exe", ["url.dll,FileProtocolHandler", file]]
       : process.platform === "darwin" ? ["open", [file]] : ["xdg-open", [file]];
     const child = spawn(opener[0], opener[1], { detached: true, stdio: "ignore" });
     child.unref();
     return `二维码图片已打开：${file}`;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Open the local management page after the user confirms a remote path.
+ *
+ * The page is where the pairing QR and device list live. Tests and headless
+ * environments must not pop up a browser, so this can be disabled explicitly
+ * and is skipped under node:test.
+ */
+let managementOpened = false;
+
+function openManagementPage(log) {
+  if (process.env.AGENTBRIDGE_NO_DASHBOARD === "1" || process.env.NODE_TEST_CONTEXT !== undefined) return false;
+  // A browser URL cannot be focused reliably from here, and every call to the
+  // Windows handler creates another window. Open the management page once per
+  // plugin lifetime; users who close it can still open http://127.0.0.1:<admin>/
+  // manually. This prevents retries or repeated /phone runs stacking windows.
+  if (managementOpened) return false;
+  const url = `http://127.0.0.1:${adminPort()}/`;
+  const opener = process.platform === "win32"
+    ? ["rundll32.exe", ["url.dll,FileProtocolHandler", url]]
+    : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
+  try {
+    const child = spawn(opener[0], opener[1], { detached: true, stdio: "ignore", windowsHide: true });
+    child.unref();
+    managementOpened = true;
+    log(`opened the management page: ${url}`);
+    return true;
+  } catch (error) {
+    log(`could not open the management page: ${textFromError(error)}`);
+    return false;
   }
 }
 
@@ -748,7 +990,7 @@ export class PhoneConnections {
 
   async connect(agent, options = {}) {
     this.close(agent.session.id);
-    const origin = String(process.env.AGENTBRIDGE_ORIGIN || DEFAULT_ORIGIN).replace(/\/$/, "");
+    const origin = localOrigin();
     const modelDirectory = await this.modelDirectory(agent);
     // A conversation the phone asked for registers against the session it already
     // opened, so the bridge binds that one instead of minting a second pairing.
@@ -1668,15 +1910,61 @@ function apply(ctx) {
     name: "phone",
     description: "pair this exact DSH Desktop conversation with a phone",
     recordInput: false,
-    handler: async ({ agent }) => {
+    handler: async ({ agent, signal }) => {
       if (!agent.session.header.cwd) {
         return { kind: "error", text: "当前会话没有项目目录，无法绑定手机。请先在项目文件夹中打开会话。" };
       }
       try {
+        const log = (message) => ctx.logger?.warn?.(`[agentbridge-dsh-phone] ${message}`);
+        const choice = await chooseRemoteMode(ctx, agent, signal, log);
+        if (choice.cancelled) {
+          return { kind: "success", text: "已取消，手机配对和当前访问方式都没有改变。" };
+        }
+        if (choice.needsSetup) {
+          return { kind: "success", text: funnelSetupGuide() };
+        }
+        if (choice.mode) {
+          const outcome = await applyRemoteAddress(localOrigin(), log, choice.mode);
+          if (outcome !== "done") {
+            const reason = {
+              "no-path": "这个方式当前无法启动",
+              "no-bridge": "本机 Bridge 没有运行",
+              "foreign-bridge": "当前 Bridge 不是插件启动的，无法切换",
+              "stop-failed": "Bridge 正在执行任务或拒绝停止",
+              "start-failed": "Bridge 按这个方式启动失败",
+            }[outcome] ?? outcome;
+            return {
+              kind: "error",
+              text: `无法切换到所选访问方式：${reason}。手机配对尚未继续，请查看 DSH 日志里 [agentbridge-dsh-phone] 开头的行。`,
+            };
+          }
+          try {
+            const { writeRemoteChoice } = await remote();
+            writeRemoteChoice(bridgeDataDir(), choice.mode);
+          } catch (error) {
+            log(`could not remember the chosen remote path: ${textFromError(error)}`);
+          }
+        }
         const registration = await connections.connect(agent);
+        if (choice.mode) openManagementPage(log);
         const model = [agent.options.provider, agent.options.model].filter(Boolean).join(" / ") || "当前 DSH 配置";
         const health = await bridgeHealth(localOrigin()).catch(() => null);
         const lanReason = health?.remoteProvider ? null : lanOnlyReason(health);
+        if (registration.paired && registration.attachUrl) {
+          return {
+            kind: "success",
+            text: [
+              "这台电脑已经有已配对手机，不用再扫码登记新设备。",
+              "请在原来那台手机的浏览器里打开固定入口，或直接打开下面的会话入口；旧设备身份会继续使用。",
+              registration.attachUrl,
+              `项目：${registration.project.cwd}`,
+              `会话：${agent.session.id}`,
+              `模型：${model}`,
+              "如果那台手机已经清除了浏览器数据，请在电脑上的 AgentBridge 管理页 → 连接与设备 里刷新配对二维码后再扫。",
+              ...(lanReason ? [lanReason] : []),
+            ].join("\n\n"),
+          };
+        }
         return {
           kind: "success",
           text: [
@@ -1727,7 +2015,15 @@ function apply(ctx) {
         ctx.logger?.warn?.(`[agentbridge-dsh-phone] restore of known conversations failed: ${textFromError(error)}`);
       });
     });
+  // A hot reload or profile patch recreates the plugin without reloading the
+  // whole desktop. Stop the old poll/event loops here, or two generations of
+  // the plugin keep re-registering the same bridge channel and fight forever.
+  if (typeof ctx.effect === "function") {
+    ctx.effect(() => () => {
+      connections.disposeAll();
+    }, "agentbridge-dsh-phone: connection loops");
+  }
   return { connections };
 }
 
-export { apply, inject, name };
+export { apply, inject, name, clearLegacyBridge, chooseRemoteMode };

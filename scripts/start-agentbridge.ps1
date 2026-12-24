@@ -1,6 +1,7 @@
 param(
   [switch]$OpenDashboard,
   [switch]$Tailscale,
+  [switch]$Funnel,
   [switch]$ZeroTier,
   [switch]$CloudflareTunnel,
   [string]$CloudflareNamedTunnel,
@@ -14,7 +15,9 @@ $ErrorActionPreference = "Stop"
 $bridgeRoot = Split-Path -Parent $PSScriptRoot
 $serverPath = Join-Path $bridgeRoot "src\server.js"
 $healthUrl = "http://127.0.0.1:8787/api/health"
-$dashboardUrl = "http://127.0.0.1:8787/"
+$adminPort = if ($env:AGENTBRIDGE_ADMIN_PORT -match '^\d+$') { [int]$env:AGENTBRIDGE_ADMIN_PORT } else { 8788 }
+$adminOrigin = "http://127.0.0.1:$adminPort"
+$dashboardUrl = "$adminOrigin/"
 $logDirectory = Join-Path $bridgeRoot ".agentbridge\logs"
 $stdoutLog = Join-Path $logDirectory "bridge.stdout.log"
 $stderrLog = Join-Path $logDirectory "bridge.stderr.log"
@@ -30,9 +33,9 @@ function Test-AgentBridgeHealth {
 
 function Get-AgentBridgeAdvertisedOrigin {
   try {
-    $bootstrap = Invoke-RestMethod -Uri "http://127.0.0.1:8787/api/bootstrap" -TimeoutSec 1
-    $pairingUri = [Uri]$bootstrap.pairing.url
-    return "$($pairingUri.Scheme)://$($pairingUri.Authority)"
+    $health = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 1
+    if ($health.advertisedOrigin) { return [string]$health.advertisedOrigin }
+    return $null
   } catch {
     return $null
   }
@@ -340,14 +343,16 @@ function Set-AgentBridgeRemoteChoice {
   return $file
 }
 
-$selectedModeCount = [int]$Tailscale.IsPresent + [int]$ZeroTier.IsPresent + [int]$CloudflareTunnel.IsPresent
+$selectedModeCount = [int]$Tailscale.IsPresent + [int]$Funnel.IsPresent + [int]$ZeroTier.IsPresent + [int]$CloudflareTunnel.IsPresent
 if ($selectedModeCount -gt 1) {
-  Write-Error "Choose only one remote mode: -Tailscale, -ZeroTier, or -CloudflareTunnel."
+  Write-Error "Choose only one remote mode: -Tailscale, -Funnel, -ZeroTier, or -CloudflareTunnel."
   exit 1
 }
 $remoteMode = $selectedModeCount -eq 1
-$remoteModeLabel = if ($Tailscale) { "Tailscale" } elseif ($ZeroTier) { "ZeroTier" } elseif ($CloudflareTunnel) { "Cloudflare Tunnel" } else { $null }
+$remoteModeLabel = if ($Tailscale) { "Tailscale" } elseif ($Funnel) { "Tailscale Funnel" } elseif ($ZeroTier) { "ZeroTier" } elseif ($CloudflareTunnel) { "Cloudflare Tunnel" } else { $null }
+$requestedProvider = if ($CloudflareNamedTunnel) { "named" } elseif ($CloudflareTunnel) { "cloudflare" } elseif ($Funnel) { "funnel" } elseif ($Tailscale) { "tailscale" } elseif ($ZeroTier) { "zerotier" } else { $null }
 $desiredOrigin = $null
+$funnelResult = $null
 if ($Tailscale -or $ZeroTier) {
   try {
     $desiredOrigin = if ($Tailscale) { (Get-TailscaleRemoteConfig).Origin } else { (Get-ZeroTierRemoteConfig).Origin }
@@ -380,7 +385,6 @@ if (Test-AgentBridgeHealth) {
   # its own child, and it has no way to be asked from outside.
   $hosting = Get-AgentBridgeListener
   if ($hosting -and $hosting.HostedByPlugin) {
-    $requestedProvider = if ($CloudflareNamedTunnel) { "named" } elseif ($CloudflareTunnel) { "cloudflare" } elseif ($Tailscale) { "tailscale" } elseif ($ZeroTier) { "zerotier" } else { $null }
     if (-not $requestedProvider) {
       Write-Host "AgentBridge is already running (started by DSH Desktop): $dashboardUrl" -ForegroundColor Green
       Open-AgentBridgeDashboard
@@ -409,7 +413,8 @@ if (Test-AgentBridgeHealth) {
     }
   }
 
-  Write-Host "Restarting AgentBridge to change its QR origin from $currentOrigin to $desiredOrigin ..."
+  $restartTarget = if ($Funnel) { "the Tailscale Funnel origin" } else { $desiredOrigin }
+  Write-Host "Restarting AgentBridge to change its QR origin from $currentOrigin to $restartTarget ..."
   try {
     Stop-VerifiedAgentBridge -AllowPluginHosted
   } catch {
@@ -435,12 +440,40 @@ if (-not (Test-Path -LiteralPath $serverPath -PathType Leaf)) {
   Write-Error "AgentBridge server entry was not found: $serverPath"
   exit 1
 }
+if ($Funnel) {
+  # Enable/reuse Funnel only after any old bridge has been stopped. An old bridge
+  # treated every loopback tunnel request as local; exposing it before replacing
+  # it with the split-listener build would briefly open the admin API.
+  $resolveScript = Join-Path $PSScriptRoot "resolve-remote.mjs"
+  $resolveArgs = @($resolveScript, "--mode", "funnel", "--port", "8787", "--data-dir", (Join-Path $bridgeRoot ".agentbridge"), "--no-verify")
+  $resolveOutput = & $nodePath @resolveArgs
+  if ($LASTEXITCODE -ne 0) {
+    Write-Error "Tailscale Funnel could not be enabled. See the message above."
+    exit 1
+  }
+  try {
+    $funnelResult = (($resolveOutput -join "`n") | ConvertFrom-Json)
+    $desiredOrigin = [string]$funnelResult.origin
+  } catch {
+    Write-Error "Tailscale Funnel resolver returned unreadable output."
+    exit 1
+  }
+  if (-not $desiredOrigin) {
+    Write-Error "Tailscale Funnel resolver returned no public origin."
+    exit 1
+  }
+}
+if ($remoteMode -and $requestedProvider) {
+  Set-AgentBridgeRemoteChoice -Provider $requestedProvider | Out-Null
+}
 
 New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
 if ($remoteMode) {
   $env:AGENTBRIDGE_HOST = "0.0.0.0"
   $env:AGENTBRIDGE_PUBLIC_ORIGIN = $desiredOrigin
+  if ($requestedProvider) { $env:AGENTBRIDGE_REMOTE_PROVIDER = $requestedProvider }
 }
+$env:AGENTBRIDGE_ADMIN_PORT = "$adminPort"
 # The quick-tunnel URL is public, so gate it behind a shared access key. The key
 # is generated once, reused across restarts, embedded in pairing QR codes, and
 # printed here for manual entry on the phone.
@@ -448,6 +481,10 @@ $accessKeyNotice = $null
 if ($CloudflareTunnel) {
   $env:AGENTBRIDGE_ACCESS_KEY = Get-OrCreateAccessKey
   $accessKeyNotice = $env:AGENTBRIDGE_ACCESS_KEY
+} elseif ($Funnel) {
+  $key = if ($funnelResult -and $funnelResult.accessKey) { [string]$funnelResult.accessKey } else { Get-OrCreateAccessKey }
+  $env:AGENTBRIDGE_ACCESS_KEY = $key
+  $accessKeyNotice = $key
 }
 $bridgeProcess = Start-Process -FilePath $nodePath `
   -ArgumentList @($serverPath) `
@@ -465,6 +502,11 @@ for ($attempt = 0; $attempt -lt 50; $attempt += 1) {
       Write-Host "Remote QR origin: $desiredOrigin" -ForegroundColor Cyan
       if ($Tailscale) {
         Write-Host "The phone must be online in the same Tailscale tailnet."
+      } elseif ($Funnel) {
+        Write-Host "The phone does NOT need Tailscale: open the HTTPS address from mobile data. The PC must stay online with Tailscale connected."
+        if ($accessKeyNotice) {
+          Write-Host "Access-key gate is ON. The key is embedded in the QR code." -ForegroundColor Yellow
+        }
       } elseif ($ZeroTier) {
         Write-Host "The phone must have ZeroTier connected to the same network. If pairing fails, allow Node.js through Windows Firewall on the ZeroTier (private) network."
       } else {

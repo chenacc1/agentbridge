@@ -47,7 +47,22 @@ test("config defaults to one allowlisted workspace", () => {
   const config = loadConfig({ AGENTBRIDGE_PORT: "9999" }, root);
   assert.equal(config.port, 9999);
   assert.equal(config.projects.get("workspace"), root);
-  assert.equal(config.sessionTtlMs, 72 * 60 * 60 * 1000);
+  assert.equal(config.sessionTtlMs, 30 * 24 * 60 * 60 * 1000);
+});
+
+test("config gives the public and admin listeners separate loopback ports", () => {
+  const defaults = loadConfig({ AGENTBRIDGE_PORT: "9999" }, process.cwd());
+  assert.equal(defaults.port, 9999);
+  assert.equal(defaults.adminPort, 10000);
+  assert.equal(defaults.adminHost, "127.0.0.1");
+
+  const explicit = loadConfig({ AGENTBRIDGE_PORT: "9100", AGENTBRIDGE_ADMIN_PORT: "9200" }, process.cwd());
+  assert.equal(explicit.port, 9100);
+  assert.equal(explicit.adminPort, 9200);
+  assert.throws(
+    () => loadConfig({ AGENTBRIDGE_PORT: "9100", AGENTBRIDGE_ADMIN_PORT: "9100" }, process.cwd()),
+    /must differ/,
+  );
 });
 
 test("config parses project aliases and rejects invalid aliases", () => {

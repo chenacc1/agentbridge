@@ -33,6 +33,23 @@ cd "$env:USERPROFILE\.dsh\profiles\desktop"; pnpm add @chenacc/dsh-agentbridge@l
 
 从 0.3.0 起，插件默认还会**自动开一条 Cloudflare 隧道**，把桥映射成一个公网 https 地址——手机用流量、在外地都能扫码打开，不必和电脑连同一个 Wi-Fi。
 
+## Tailscale Funnel 首次配置
+
+从 0.5.2 起，`/phone` 会先探测当前可以选择的手机访问方式，再弹出选择卡片；确认后自动启动对应方式，并打开本机管理页 `http://127.0.0.1:8788`。每个 DSH 进程只自动打开一次管理页；之后需要时手动打开该地址。
+
+如果电脑装了 Tailscale 但还没有开启 Funnel，选择卡片会显示 **Tailscale Funnel（需先开启）**。选中它不会立刻切换，而是返回下面的配置步骤：
+
+1. 确认 Tailscale 已登录并在线（Windows 上保持 Tailscale 桌面客户端打开；如果 `tailscale status` 显示 `NoState`，先启动 `tailscale-ipn.exe` 或打开 Tailscale 客户端），MagicDNS 和 HTTPS Certificates 已开启。
+2. 在 Tailscale 管理台打开 **Access controls → Funnel → Add Funnel to policy**，或直接执行第 3 步，在浏览器弹出的授权页里批准。
+3. 以管理员身份打开 PowerShell，执行：
+   ```powershell
+   & "C:\Program Files\Tailscale\tailscale.exe" funnel --bg --https=443 http://127.0.0.1:8787
+   ```
+4. 运行 `tailscale funnel status`，确认出现 `Funnel on`。
+5. 回到 DSH 重新输入 `/phone`，选择 **Tailscale Funnel（固定公网地址）**。
+
+目标必须是 `8787`（公网端口），不是 `8788`（管理端口）。手动执行 Funnel 命令后，当前 Bridge 会立即通过 Funnel 可达；建议马上回到 `/phone` 选择 Funnel，让插件重启 Bridge 并启用访问密钥门禁。
+
 这一步需要一个叫 `cloudflared` 的小工具（Cloudflare 官方客户端）。**你不用管它**：插件会先在本机找，找不到就自己从 Cloudflare 官方的 GitHub Releases 下载一份到 `~\.agentbridge\bin\cloudflared.exe`（约 55 MB，只下一次，不用管理员权限，删掉那个文件夹就等于卸载）。下载完还会跑一次 `cloudflared --version` 验证，验不过的文件不会留在磁盘上。
 
 想自己装也行，插件优先用系统里已有的那份：
@@ -138,8 +155,13 @@ pnpm remove @chenacc/dsh-agentbridge
 | 插件 0.2.x | 同上；桥随插件安装并由插件自动拉起 |
 | 插件 0.3.x | 同上 + 默认开 Cloudflare 隧道；`cloudflared` 缺了自动下载到 `~/.agentbridge/bin` |
 | 插件 0.4.x | 同上；手机端可切换权限预设、手机代批、按真实目录选模型与推理档位（需桥 `0.2.x`） |
+| 插件 0.5.x | 需桥 `0.3.x`；公网 8787 / 本机管理 8788 双监听器，支持 Funnel 和旧手机登记新手机 |
 
-当前版本：插件 `0.4.19` / 桥 `0.2.29`。插件把隧道逻辑交给桥包（`@chenacc/agentbridge/tunnel`），所以 CLI 的 `/phone` 和这里用的是同一份实现、同一条隧道、同一把访问密钥。
+当前版本：插件 `0.5.8` / 桥 `0.3.5`。插件把隧道逻辑交给桥包（`@chenacc/agentbridge/tunnel`），所以 CLI 的 `/phone` 和这里用的是同一份实现、同一条隧道、同一把访问密钥。
+
+从 0.5.2 起，输入 `/phone` 会先探测当前可以直接使用的远程方式，再弹出选择卡片；确认前不会启动或下载新的隧道，选择后会切换到所选方式并记住它。
+
+升级时如果旧版插件留下的 Bridge 还占着 8787，新版插件会在启动前检查并安全停掉它。只有由插件自动启动、且当前没有运行中任务的旧 Bridge 才会被停；手工启动的旧桥或正在跑任务的旧桥不会被自动关闭，日志会写明原因。
 
 插件与 bridge 之间有一份集成版本号握手：bridge 侧要求的最低集成版本比插件旧时，手机端会提示"桌面端集成是旧版"，升级插件即可。
 

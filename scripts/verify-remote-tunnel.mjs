@@ -17,6 +17,7 @@ import path from "node:path";
 import { ensureAccessKey, findCloudflared, startQuickTunnel } from "../integrations/dsh-phone/lib/tunnel.js";
 
 const port = Number(process.env.AGENTBRIDGE_VERIFY_PORT ?? 8796);
+const adminPort = port + 1;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const command = findCloudflared();
@@ -57,6 +58,7 @@ try {
     env: {
       ...process.env,
       AGENTBRIDGE_PORT: String(port),
+      AGENTBRIDGE_ADMIN_PORT: String(adminPort),
       AGENTBRIDGE_DATA_DIR: dataDir,
       AGENTBRIDGE_PUBLIC_ORIGIN: tunnel.url,
       AGENTBRIDGE_ACCESS_KEY: accessKey,
@@ -95,7 +97,7 @@ try {
   const shell = await fetch(`${tunnel.url}/`, { signal: AbortSignal.timeout(10_000) });
   console.log(`app shell through Cloudflare: ${shell.status}`);
 
-  const pairingResponse = await fetch(`http://127.0.0.1:${port}/api/local/phone`, {
+  const pairingResponse = await fetch(`http://127.0.0.1:${adminPort}/api/local/phone`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ cwd: process.cwd(), adapterId: "echo", title: "remote verification" }),

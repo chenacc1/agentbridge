@@ -183,6 +183,18 @@ export function loadConfig(env = process.env, workspace = process.cwd()) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("AGENTBRIDGE_PORT must be a valid TCP port");
   }
+  // The public listener keeps the historical port: named tunnels and Funnel
+  // targets already point at it. Local administration moves to its own
+  // loopback listener, so a proxy that forwards public traffic to 127.0.0.1
+  // can never reach the admin API by pretending to be a local request.
+  const defaultAdminPort = port === 65535 ? 65534 : port + 1;
+  const adminPort = Number.parseInt(env.AGENTBRIDGE_ADMIN_PORT ?? String(defaultAdminPort), 10);
+  if (!Number.isInteger(adminPort) || adminPort < 1 || adminPort > 65535) {
+    throw new Error("AGENTBRIDGE_ADMIN_PORT must be a valid TCP port");
+  }
+  if (adminPort === port) {
+    throw new Error("AGENTBRIDGE_ADMIN_PORT must differ from AGENTBRIDGE_PORT");
+  }
 
   const host = env.AGENTBRIDGE_HOST ?? "0.0.0.0";
   const publicOrigin = (env.AGENTBRIDGE_PUBLIC_ORIGIN ?? "").replace(/\/$/, "");
@@ -194,13 +206,17 @@ export function loadConfig(env = process.env, workspace = process.cwd()) {
   return {
     host,
     port,
+    adminHost: "127.0.0.1",
+    adminPort,
     advertisedOrigin,
     accessKey,
     secureCookies: advertisedOrigin.startsWith("https://"),
     dataDir,
     projects: parseProjects(env.AGENTBRIDGE_PROJECTS, workspace),
     pairingTtlMs: Number.parseInt(env.AGENTBRIDGE_PAIRING_TTL_MS ?? "300000", 10),
-    sessionTtlMs: Number.parseInt(env.AGENTBRIDGE_SESSION_TTL_MS ?? "259200000", 10),
+    // 30 days of idle time; use extends it again. Override with
+    // AGENTBRIDGE_SESSION_TTL_MS for a longer remembered-device window.
+    sessionTtlMs: Number.parseInt(env.AGENTBRIDGE_SESSION_TTL_MS ?? "2592000000", 10),
     machineName: env.AGENTBRIDGE_MACHINE_NAME ?? os.hostname(),
     // Set by the DSH plugin when it spawns the bridge itself. It lets the plugin
     // recognise its own child in /api/health and restart it to change the public

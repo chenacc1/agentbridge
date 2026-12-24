@@ -663,6 +663,33 @@ async function loadDevices() {
   }
 }
 
+function renderDeviceHandoff() {
+  const panel = $("#device-handoff");
+  if (!panel) return;
+  panel.hidden = !model.state?.device?.id;
+}
+
+async function createEnrollmentTicket() {
+  const button = $("#create-enroll-ticket");
+  const box = $("#enroll-ticket-box");
+  if (!button || !box) return;
+  button.disabled = true;
+  try {
+    const result = await api("/api/devices/enroll-ticket", {
+      method: "POST",
+      body: "{}",
+    });
+    $("#enroll-ticket-expiry").textContent = `请在 ${new Date(result.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} 前让新手机扫码。`;
+    $("#enroll-ticket-url").textContent = result.url;
+    $("#enroll-ticket-qr").src = `${result.qrImageUrl}&t=${Date.now()}`;
+    box.hidden = false;
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function currentSession() {
   return model.state?.sessions.find((session) => session.id === model.selectedId) ?? null;
 }
@@ -1531,7 +1558,7 @@ $("#safe-shutdown").addEventListener("click", async () => {
       if (Date.now() > model.shutdownConfirmUntil && !button.disabled) {
         button.classList.remove("confirming");
         label.textContent = "安全停止";
-        note.textContent = "仅关闭 AgentBridge Node 服务，不会关闭 Cloudflare 或 ZeroTier。运行中的任务会阻止关闭。";
+    note.textContent = "仅关闭 AgentBridge Node 服务，不会关闭 Cloudflare、Tailscale 或 ZeroTier。运行中的任务会阻止关闭。";
       }
     }, 5100);
     return;
@@ -1985,6 +2012,7 @@ async function init() {
   model.workspaceSignature = "";
   await loadBootstrap();
   renderReturnEntry();
+  renderDeviceHandoff();
   $("#pairing-screen").hidden = true;
   $("#app").hidden = false;
   // The drawer is the navigation on every width: wide screens keep it open as a
@@ -2706,6 +2734,7 @@ function renderQuickNav() {
   // 入口只有顶栏机器名和侧栏那一行，主界面保持设计方案的两栏。
   const blocks = [
     document.querySelector("#desktop-pairing"),
+    document.querySelector("#device-handoff"),
     document.querySelector("#return-entry"),
   ].filter(Boolean);
   for (const block of new Set(blocks)) body.append(block);
@@ -2717,6 +2746,7 @@ function renderQuickNav() {
     set(true);
     requestAnimationFrame(() => document.querySelector(".conn-close")?.focus({ preventScroll: true }));
   });
+  document.querySelector("#create-enroll-ticket")?.addEventListener("click", createEnrollmentTicket);
   document.querySelector(".machine-name")?.addEventListener("click", () => set(true));
   sheet.querySelector(".conn-close").addEventListener("click", () => set(false));
   mask.addEventListener("click", () => set(false));

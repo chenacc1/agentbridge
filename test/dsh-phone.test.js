@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { PhoneConnections, apply, interactionRecord } from "../integrations/dsh-phone/lib/index.js";
+import { PhoneConnections, apply, chooseRemoteMode, interactionRecord } from "../integrations/dsh-phone/lib/index.js";
 
 // `apply` starts a command-poll loop per conversation; a loop keeps a timer alive
 // forever, which is exactly what the plugin wants in a desktop and what a test
@@ -21,6 +21,44 @@ function trackedApply(context) {
 }
 test.after(() => {
   for (const connections of startedConnections) connections.disposeAll?.();
+});
+
+test("/phone asks the user to choose from the paths usable right now", async (t) => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/api/health")) {
+      return Response.json({
+        ok: true,
+        advertisedOrigin: "http://192.168.1.20:8787",
+        remoteProvider: null,
+        autostart: true,
+      });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  let asked = null;
+  const ctx = {
+    get(name) {
+      if (name !== "userQuestions") return undefined;
+      return {
+        async ask(request) {
+          asked = request;
+          return { answers: [{ id: "remote-mode", selected: ["仅局域网"], custom: "" }] };
+        },
+      };
+    },
+  };
+  const agent = { session: { id: "dsh-path-choice", header: { cwd: "D:\\work", title: "Choose path" } }, options: {} };
+
+  const choice = await chooseRemoteMode(ctx, agent, undefined, () => {});
+
+  assert.equal(asked.agent, agent);
+  assert.equal(asked.questions[0].multiSelect, false);
+  assert.equal(asked.questions[0].options.some((option) => option.label === "仅局域网"), true);
+  assert.equal(asked.questions[0].options.find((option) => option.label === "仅局域网").description.includes("当前正在使用"), true);
+  assert.deepEqual(choice, { skipped: false, mode: "lan" });
 });
 
 test("/phone reads the live DSH model directory even when agent.options omits provider and model", async (t) => {
@@ -759,7 +797,7 @@ test("/phone tells the user how to start the bridge when nothing is listening", 
   // The point of the message: it must say the plugin loaded and name the missing
   // service, then hand over commands the user can paste as-is.
   assert.match(result.text, /插件本身已经加载/);
-  assert.match(result.text, /http:\/\/127\.0\.0\.1:8787/);
+  assert.match(result.text, /http:\/\/127\.0\.0\.1:8788/);
   assert.match(result.text, /npx @chenacc\/agentbridge/);
   assert.match(result.text, /npm install -g @chenacc\/agentbridge/);
   assert.match(result.text, /AGENTBRIDGE_ORIGIN/);
@@ -793,6 +831,8 @@ test("the plugin starts a local bridge when it loads and none is running", async
   const realFetch = globalThis.fetch;
   const saved = {
     origin: process.env.AGENTBRIDGE_ORIGIN,
+    port: process.env.AGENTBRIDGE_PORT,
+    adminPort: process.env.AGENTBRIDGE_ADMIN_PORT,
     entry: process.env.AGENTBRIDGE_BRIDGE_ENTRY,
     noAutostart: process.env.AGENTBRIDGE_NO_AUTOSTART,
   };
@@ -800,12 +840,13 @@ test("the plugin starts a local bridge when it loads and none is running", async
 
   // A stand-in bridge: real HTTP on a real port, answering the one endpoint the
   // autostart path needs, and exiting on its own so the run leaves nothing bound.
-  const port = 19100 + Math.floor(Math.random() * 80);
+  const publicPort = 19100 + Math.floor(Math.random() * 80);
+  const adminPort = publicPort + 100;
   const dir = await mkdtemp(path.join(tmpdir(), "bridge-autostart-"));
   const stub = path.join(dir, "server.mjs");
   await writeFile(stub, `
 import { createServer } from "node:http";
-const port = Number(process.env.AGENTBRIDGE_PORT);
+const port = Number(process.env.AGENTBRIDGE_ADMIN_PORT);
 createServer((req, res) => {
   res.setHeader("content-type", "application/json");
   res.end(JSON.stringify(req.url === "/api/health" ? { ok: true } : { accepted: true }));
@@ -813,11 +854,17 @@ createServer((req, res) => {
 setTimeout(() => process.exit(0), 20_000).unref();
 `, "utf8");
 
-  process.env.AGENTBRIDGE_ORIGIN = `http://127.0.0.1:${port}`;
+  process.env.AGENTBRIDGE_ORIGIN = `http://127.0.0.1:${adminPort}`;
+  process.env.AGENTBRIDGE_PORT = String(publicPort);
+  process.env.AGENTBRIDGE_ADMIN_PORT = String(adminPort);
   process.env.AGENTBRIDGE_BRIDGE_ENTRY = stub;
   t.after(async () => {
     if (saved.origin === undefined) delete process.env.AGENTBRIDGE_ORIGIN;
     else process.env.AGENTBRIDGE_ORIGIN = saved.origin;
+    if (saved.port === undefined) delete process.env.AGENTBRIDGE_PORT;
+    else process.env.AGENTBRIDGE_PORT = saved.port;
+    if (saved.adminPort === undefined) delete process.env.AGENTBRIDGE_ADMIN_PORT;
+    else process.env.AGENTBRIDGE_ADMIN_PORT = saved.adminPort;
     if (saved.entry === undefined) delete process.env.AGENTBRIDGE_BRIDGE_ENTRY;
     else process.env.AGENTBRIDGE_BRIDGE_ENTRY = saved.entry;
     if (saved.noAutostart !== undefined) process.env.AGENTBRIDGE_NO_AUTOSTART = saved.noAutostart;
@@ -837,14 +884,14 @@ setTimeout(() => process.exit(0), 20_000).unref();
   for (let attempt = 0; attempt < 60 && !ready; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 100));
     try {
-      const response = await realFetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(300) });
+      const response = await realFetch(`http://127.0.0.1:${adminPort}/api/health`, { signal: AbortSignal.timeout(300) });
       ready = response.ok && (await response.json()).ok === true;
     } catch {
       // Not listening yet.
     }
   }
 
-  assert.ok(ready, `expected the plugin to bring a bridge up on port ${port}`);
+  assert.ok(ready, `expected the plugin to bring a bridge up on admin port ${adminPort}`);
 });
 
 test("a desktop restart re-attaches only the conversations the phone already paired", async (t) => {

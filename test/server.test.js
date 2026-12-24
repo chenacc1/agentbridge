@@ -4,6 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createBridge } from "../src/server.js";
+
+// Tests deliberately remove their temporary data directories. Never let a
+// best-effort pairing QR window outlive that directory and turn a cleanup race
+// into a Windows "file not found" dialog.
+process.env.AGENTBRIDGE_NO_QR_WINDOW = "1";
 import { AdapterRegistry } from "../src/adapter-registry.js";
 import { PairingManager } from "../src/pairing.js";
 

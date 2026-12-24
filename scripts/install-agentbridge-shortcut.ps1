@@ -38,6 +38,11 @@ Save-AgentBridgeShortcut `
   -Description "Start AgentBridge in Tailscale remote mode"
 
 Save-AgentBridgeShortcut `
+  -Name "AgentBridge Remote Funnel.lnk" `
+  -Arguments "-NoLogo -NoProfile -ExecutionPolicy Bypass -File `"$launcherPath`" -Funnel -OpenDashboard" `
+  -Description "Start AgentBridge behind a fixed Tailscale Funnel HTTPS address"
+
+Save-AgentBridgeShortcut `
   -Name "AgentBridge Remote ZeroTier.lnk" `
   -Arguments "-NoLogo -NoProfile -ExecutionPolicy Bypass -File `"$launcherPath`" -ZeroTier -OpenDashboard" `
   -Description "Start AgentBridge in ZeroTier remote mode"
