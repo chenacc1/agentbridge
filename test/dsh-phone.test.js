@@ -710,6 +710,80 @@ test("an oversized event is shrunken so the batch the bridge refuses never happe
   }
 });
 
+test("an oversized assistant message keeps its seq and reply text after stream data is dropped", async (t) => {
+  const sent = [];
+  let eventListener;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (target.endsWith("/register")) {
+      return Response.json({ channel: { pollPath: "/poll", eventsPath: "/events", resultsPath: "/results", token: "test-token" }, pairing: { url: "x" }, project: { cwd: "D:\\work" } });
+    }
+    if (target.includes("/events")) {
+      sent.push(options.body);
+      return Response.json({ accepted: true });
+    }
+    return Response.json({ commands: [] });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const connections = trackedConnections({
+    on(name, listener) { if (name === "session/event") eventListener = listener; },
+    commands: { register() {} },
+    apiProxy: { sessions: { async models({ rpcId }) { return { rpcId, result: { ok: true, value: { current: { provider: "ds", model: "ds-chat" }, routable: true, groups: [], failures: [] } } }; } } },
+    logger: { warn() {} },
+  });
+
+  const agent = { session: { id: "dsh-oversized-message", header: { cwd: "D:\\work", title: "最终回复" } }, options: { provider: "ds", model: "ds-chat" } };
+  await connections.connect(agent);
+  const session = { id: "dsh-oversized-message" };
+
+  eventListener(session, {
+    type: "assistant/message",
+    seq: 276,
+    time: 0,
+    data: {
+      turn: 1,
+      step: 29,
+      message: {
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "r".repeat(100_000) },
+          { type: "text", text: "final reply" },
+        ],
+      },
+      stream: [{ dt: Array.from({ length: 150_000 }, (_, index) => index % 1000) }],
+    },
+  });
+  eventListener(session, {
+    type: "assistant/message",
+    seq: 277,
+    time: 0,
+    data: {
+      turn: 1,
+      message: { role: "assistant", content: [{ type: "text", text: "stub reply" }] },
+      blob: Array.from({ length: 150_000 }, (_, index) => index % 1000),
+    },
+  });
+
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline && sent.length < 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  connections.dispose(agent.session.id);
+
+  assert.ok(sent.length >= 1, "the events were never delivered");
+  const records = JSON.parse(sent[0]).events;
+  const finalRecord = records.find((item) => item.event?.seq === 276);
+  assert.ok(finalRecord, "the oversized assistant message must keep its sequence number");
+  assert.equal(finalRecord.event.type, "assistant/message");
+  assert.equal(finalRecord.event.data.stream, undefined);
+  assert.equal(finalRecord.event.data.message.content.find((block) => block.type === "text").text, "final reply");
+  const stubRecord = records.find((item) => item.event?.seq === 277);
+  assert.ok(stubRecord, "even the pathological fallback keeps its sequence number");
+  assert.match(stubRecord.event.data.note, /事件过大/);
+});
+
 // A question card whose POST fails once used to be dropped forever: the desktop
 // kept showing it, the phone showed nothing and could not select. It must be kept in
 // a queue that survives even a reconnect, and delivered when the channel comes back.

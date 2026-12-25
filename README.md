@@ -30,7 +30,7 @@ npx @chenacc/agentbridge        # 起桥并直接打印二维码
 
 默认走 Cloudflare 隧道：手机用流量、在外地都能打开；隧道对外开放，因此自动带一道访问密钥门禁。
 
-**当前版本：** 桥 `@chenacc/agentbridge` **0.3.6** · DSH 插件 `@chenacc/dsh-agentbridge` **0.5.9**（两个包各自发布，见文末「版本与发布」）。
+**当前版本：** 桥 `@chenacc/agentbridge` **0.3.6** · DSH 插件 `@chenacc/dsh-agentbridge` **0.5.10**（两个包各自发布，见文末「版本与发布」）。
 
 ## 它是怎么工作的
 
@@ -503,10 +503,11 @@ npm run verify:mobile   # 可选：真实浏览器端到端，需要 Chrome 或 
 | 包 | 当前版本 | tag 前缀 | 装到哪 |
 |---|---|---|---|
 | `@chenacc/agentbridge` | `0.3.6` | `bridge-v*` | 全局命令 / `npx` / 插件依赖 |
-| `@chenacc/dsh-agentbridge` | `0.5.9` | `dsh-v*` | DSH Desktop 的 profile |
+| `@chenacc/dsh-agentbridge` | `0.5.10` | `dsh-v*` | DSH Desktop 的 profile |
 
 最近的阶段性变化：
 
+- **0.5.10（插件）**：修复超大助手消息只发出无 `seq` 的占位事件、被桥静默丢弃的问题；`stream` 回放数据在超限时先丢弃，最终回复正文保留。
 - **0.5.9（插件）/ 0.3.6（桥）**：修复 Windows 上手机打开控制台时连续弹终端：Codex 探测不再经过 Node 包装器，而是直接以隐藏窗口启动原生 `codex.exe`。
 - **0.5.8（插件）/ 0.3.5（桥）**：桥的 `/api/health` 现在上报自身版本号；插件加载时如果发现插件自己启动的桥还在跑旧代码，会在空闲时自动重启它，避免升级后旧进程继续使用旧版本。
 - **0.5.7（插件）/ 0.3.4（桥）**：Windows 打开管理页和二维码图片改用 `rundll32 url.dll,FileProtocolHandler`，不经过 `cmd`，也不会触发资源管理器窗口。

@@ -712,6 +712,14 @@ function shrinkEventForWire(event) {
   if (JSON.stringify(event).length <= EVENT_EVENT_BUDGET_BYTES) return event;
   const copy = { ...event };
   if (copy.data !== undefined && typeof copy.data === "object") copy.data = { ...copy.data };
+  if (copy.data && typeof copy.data === "object" && "stream" in copy.data) {
+    // The session log keeps a compact replay representation in `stream`. For a
+    // long assistant message it can be most of the payload (hundreds of KB of
+    // numeric deltas), and the phone never renders it. Drop it before clipping
+    // so the actual reply text survives the wire budget.
+    delete copy.data.stream;
+  }
+  if (JSON.stringify(copy).length <= EVENT_EVENT_BUDGET_BYTES) return copy;
   const clipStrings = (value, limit) => {
     if (typeof value === "string") return value.length > limit ? `${value.slice(0, limit)}…[clipped]` : value;
     if (Array.isArray(value)) return value.map((item) => clipStrings(item, limit));
@@ -724,9 +732,18 @@ function shrinkEventForWire(event) {
   };
   copy.data = clipStrings(copy.data, EVENT_STRING_CLIP);
   if (JSON.stringify(copy).length <= EVENT_EVENT_BUDGET_BYTES) return copy;
-  // Pathological: still over the budget after clipping. The phone only needs the
-  // event's type to keep the transcript consistent; the payload is display-only.
-  return { type: copy.type, time: copy.time, data: { note: "事件过大，手机侧省略了内容" } };
+  // Pathological: still over the budget after clipping. Keep the sequence number
+  // as well as the type/time: the bridge drops records without a numeric seq, so
+  // a stub that omitted it silently lost the event instead of showing a placeholder.
+  return {
+    type: copy.type,
+    ...(Number.isSafeInteger(copy.seq) ? { seq: copy.seq } : {}),
+    time: copy.time,
+    data: {
+      note: "事件过大，手机侧省略了内容",
+      ...(Number.isSafeInteger(copy.data?.turn) ? { turn: copy.data.turn } : {}),
+    },
+  };
 }
 
 /**
