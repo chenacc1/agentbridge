@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
@@ -40,6 +41,48 @@ export function resolveCommand(name, {
   return null;
 }
 
+const CODEX_PLATFORM_PACKAGES = {
+  x64: { packageName: "@openai/codex-win32-x64", target: "x86_64-pc-windows-msvc" },
+  arm64: { packageName: "@openai/codex-win32-arm64", target: "aarch64-pc-windows-msvc" },
+};
+
+/**
+ * The native Codex executable, not the npm JavaScript wrapper.
+ *
+ * The wrapper (`bin/codex.js`) runs the native binary with inherited stdio and
+ * no hidden-window flag. When AgentBridge itself runs as DSH Desktop's Electron
+ * runtime, every Codex probe therefore opens a visible Windows Terminal tab —
+ * one tab per `/api/state` read, which the phone page does many times while it
+ * catches up. Resolve the platform package's binary directly so the caller's
+ * `windowsHide` applies to the process that actually runs.
+ */
+export function resolveCodexBinary(npmBin, {
+  platform = process.platform,
+  arch = process.arch,
+  fileExists = existsSync,
+} = {}) {
+  if (platform !== "win32") return null;
+  const target = CODEX_PLATFORM_PACKAGES[arch];
+  if (!target) return null;
+
+  const codexRoot = path.join(npmBin, "node_modules", "@openai", "codex");
+  const candidates = [];
+  try {
+    const resolved = createRequire(path.join(codexRoot, "package.json"))
+      .resolve(`${target.packageName}/package.json`);
+    candidates.push(path.dirname(resolved));
+  } catch {
+    // The platform package is optional and may be hoisted beside Codex instead.
+  }
+  candidates.push(path.join(npmBin, "node_modules", target.packageName));
+
+  for (const root of candidates) {
+    const executable = path.join(root, "vendor", target.target, "bin", "codex.exe");
+    if (fileExists(executable)) return executable;
+  }
+  return null;
+}
+
 export function spawnCommand(name, args, options = {}) {
   const resolved = resolveCommand(name);
   if (!resolved) throw Object.assign(new Error(`Command not found: ${name}`), { code: "ENOENT" });
@@ -47,10 +90,6 @@ export function spawnCommand(name, args, options = {}) {
   if (process.platform === "win32" && resolved.toLowerCase().endsWith(".ps1")) {
     const npmBin = path.dirname(resolved);
     const directEntrypoints = {
-      codex: {
-        executable: process.execPath,
-        prefix: [path.join(npmBin, "node_modules", "@openai", "codex", "bin", "codex.js")],
-      },
       claude: {
         executable: path.join(npmBin, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"),
         prefix: [],
@@ -60,6 +99,10 @@ export function spawnCommand(name, args, options = {}) {
         prefix: [path.join(npmBin, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js")],
       },
     };
+    if (name === "codex") {
+      const native = resolveCodexBinary(npmBin);
+      if (native) return spawn(native, args, childOptions);
+    }
     const direct = directEntrypoints[name];
     if (direct && existsSync(direct.executable) && direct.prefix.every(existsSync)) {
       return spawn(direct.executable, [...direct.prefix, ...args], childOptions);
